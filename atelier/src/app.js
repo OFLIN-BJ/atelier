@@ -158,12 +158,16 @@ async function ouvrir(id) {
   majApercuYaml();
   try {
     const octets = await invoke("audio_extrait", { id });
-    await Son.charger(octets, m.type_mime, m.edition);
-    // la durée de l'original sert au rendu (fondu de sortie) : on la garde dans la fiche
-    if (etat.courant?.id === id && Math.abs((etat.courant.edition?.duree_source || 0) - Son.duree) > 0.01) {
-      etat.courant.edition = { ...etat.courant.edition, duree_source: Math.round(Son.duree * 1000) / 1000 };
-      $("enregistre").textContent = "…";
-      enregistrerMaintenant();
+    const pistes = await Son.charger(octets, m.type_mime, m.edition);
+    // fiche ancienne (sans montage) ou durée inconnue : on complète et on enregistre
+    if (etat.courant?.id === id) {
+      const ed = etat.courant.edition || {};
+      const ds = Math.round(Son.dureeSource * 1000) / 1000;
+      if (!Array.isArray(ed.pistes) || !ed.pistes.length || Math.abs((ed.duree_source || 0) - ds) > 0.01) {
+        etat.courant.edition = { ...ed, pistes, duree_source: ds };
+        $("enregistre").textContent = "…";
+        enregistrerMaintenant();
+      }
     }
     afficherEdition();
   } catch (e) {
@@ -181,6 +185,7 @@ function remplirFormulaire() {
   $("fondu-entree").value = m.edition?.fondu_entree || 0;
   $("fondu-sortie").value = m.edition?.fondu_sortie || 0;
   $("gain").value = m.edition?.gain_db || 0;
+  $("vitesse-fichier").value = m.edition?.vitesse || 1;
   afficherEdition();
   afficherStatut();
   afficherMots();
@@ -229,7 +234,7 @@ function lireFormulaire() {
     fondu_entree: Math.max(0, parseFloat($("fondu-entree").value) || 0),
     fondu_sortie: Math.max(0, parseFloat($("fondu-sortie").value) || 0),
     gain_db: parseFloat($("gain").value) || 0,
-    silences: m.edition?.silences || [],
+    vitesse: parseFloat($("vitesse-fichier").value) || 1,
   };
   afficherEdition();
 }
@@ -275,40 +280,38 @@ function afficherEdition() {
   const ed = etat.courant?.edition || {};
   const g = parseFloat(ed.gain_db) || 0;
   $("gain-valeur").textContent = `${g > 0 ? "+" : ""}${g} dB`;
-  const debut = ed.debut || 0;
-  const fin = ed.fin ?? Son.duree;
-  const silences = (ed.silences || []).filter((x) => x.t > debut && x.t < fin);
-  const ul = $("liste-silences");
-  ul.innerHTML = "";
-  (ed.silences || []).forEach((x, i) => {
-    const p = document.createElement("span");
-    p.className = "puce";
-    p.innerHTML = `${Son.fmt(x.t)} · ${x.duree} s<button title="Retirer">×</button>`;
-    p.querySelector("button").onclick = () => {
-      etat.courant.edition.silences.splice(i, 1);
-      modifie();
-    };
-    ul.append(p);
-  });
-  const total = Math.max(0, fin - debut) + silences.reduce((s, x) => s + x.duree, 0);
-  $("duree-finale").textContent = Son.duree ? `durée finale ${total.toFixed(1)} s` : "";
+  const v = parseFloat(ed.vitesse) || 1;
+  $("vitesse-fichier-valeur").textContent = `${String(v).replace(".", ",")}×`;
+  const total = Son.duree / v;
+  $("duree-finale").textContent = Son.duree
+    ? `durée finale ${total.toFixed(1)} s${v !== 1 ? ` (vitesse ${String(v).replace(".", ",")}×)` : ""}`
+    : "";
   Son.definirDecor(ed);
   resultatSiVisible();
 }
 
-function ajouterSilence() {
+// Le montage a changé sur la piste
+function surMontage(pistes) {
   if (!etat.courant) return;
-  const t = Son.curseur;
-  const ed = etat.courant.edition || {};
-  const fin = ed.fin ?? Son.duree;
-  if (!(t > (ed.debut || 0) && t < fin)) {
-    return toast("Clique d'abord sur la forme d'onde, à l'intérieur de la sélection, là où tu veux le silence.", true);
-  }
-  const duree = Math.min(3, Math.max(0.05, parseFloat($("silence-duree").value) || 0.5));
-  $("silence-duree").value = duree;
-  ed.silences = [...(ed.silences || []), { t, duree }].sort((a, b) => a.t - b.t);
-  etat.courant.edition = ed;
+  etat.courant.edition = { ...etat.courant.edition, pistes, debut: 0, fin: null, silences: [] };
   modifie();
+}
+
+function ajouterSilence(duree) {
+  if (!etat.courant) return;
+  const d = Math.min(3, Math.max(0.05, parseFloat(duree ?? $("silence-duree").value) || 0.5));
+  $("silence-duree").value = d;
+  Son.insererSilence(Son.curseur, d);
+}
+
+function ouvrirMenuOnde(e, infos) {
+  const menu = $("menu-onde");
+  menu.querySelectorAll("[data-sel]").forEach((b) => (b.disabled = !infos.selection));
+  menu.querySelector('[data-action="annuler"]').disabled = !infos.annuler;
+  menu.querySelector('[data-action="retablir"]').disabled = !infos.retablir;
+  menu.hidden = false;
+  menu.style.left = Math.min(e.clientX, innerWidth - menu.offsetWidth - 8) + "px";
+  menu.style.top = Math.min(e.clientY, innerHeight - menu.offsetHeight - 8) + "px";
 }
 
 // Rendu du son final (ffmpeg s'il est là, sinon dans la fenêtre) + sa forme d'onde dans l'onglet Sortie.
@@ -337,7 +340,11 @@ function resultatSiVisible() {
 }
 
 // Le rendu WAV fait dans la fenêtre (sans ffmpeg) suit les mêmes réglages
-const wavSiBesoin = async () => (etat.ffmpeg.opus ? null : Array.from(await Son.rendreWav(etat.courant.edition)));
+const wavSiBesoin = async () => {
+  if (etat.ffmpeg.opus) return null;
+  if ((etat.courant.edition?.vitesse || 1) !== 1) toast("Sans ffmpeg, la vitesse du fichier n'est pas appliquée.", true);
+  return Array.from(await Son.rendreWav(etat.courant.edition));
+};
 
 // ------------------------------------------------------------------ mots et dictionnaire
 
@@ -553,21 +560,36 @@ async function enregistrerReglages(e) {
 // ------------------------------------------------------------------ démarrage
 
 function brancher() {
-  Son.init(
-    $("onde"),
-    $("onde-temps"),
-    (sel) => {
-      if (!etat.courant) return;
-      etat.courant.edition = { ...etat.courant.edition, debut: sel.debut, fin: sel.fin };
-      modifie();
-    },
-    (t) => { $("curseur").textContent = Son.fmt(t); }
-  );
+  Son.init($("onde"), $("onde-temps"), {
+    surEdition: surMontage,
+    surCurseur: (t) => { $("curseur").textContent = Son.fmt(t); },
+    surMenu: ouvrirMenuOnde,
+  });
   const vitesse = () => parseFloat($("vitesse").value);
   $("lire-selection").onclick = () => Son.lireSelection(vitesse());
   $("lire-tout").onclick = () => Son.lireTout(vitesse());
   $("stop").onclick = () => Son.arreter();
-  $("tout-selectionner").onclick = () => Son.toutGarder();
+  $("supprimer-selection").onclick = () => Son.supprimerSelection();
+  $("garder-selection").onclick = () => Son.garderSelection();
+  $("annuler").onclick = () => Son.annuler();
+  $("retablir").onclick = () => Son.retablir();
+  $("reinitialiser").onclick = () => Son.reinitialiser();
+  $("vitesse-zero").onclick = () => { $("vitesse-fichier").value = 1; modifie(); };
+  $("vitesse-fichier").addEventListener("input", modifie);
+  for (const b of $("menu-onde").querySelectorAll("button")) {
+    b.onclick = () => {
+      $("menu-onde").hidden = true;
+      if (b.dataset.blanc) return ajouterSilence(b.dataset.blanc);
+      ({
+        ecouter: () => Son.lireSelection(vitesse()),
+        supprimer: () => Son.supprimerSelection(),
+        garder: () => Son.garderSelection(),
+        annuler: () => Son.annuler(),
+        retablir: () => Son.retablir(),
+        original: () => Son.reinitialiser(),
+      })[b.dataset.action]?.();
+    };
+  }
   $("ecouter-traite").onclick = async () => {
     const r = await rendreResultat();
     if (r) Son.lireBlob(r.octets, r.type, vitesse());
@@ -582,7 +604,7 @@ function brancher() {
   };
   $("ouvrir-son-exporte").onclick = () =>
     invoke("ouvrir_son_exporte", { id: etat.courant.id }).catch((e) => toast(String(e), true));
-  $("ajouter-silence").onclick = ajouterSilence;
+  $("ajouter-silence").onclick = () => ajouterSilence();
   $("gain-zero").onclick = () => { $("gain").value = 0; modifie(); };
   for (const c of ["fondu-entree", "fondu-sortie", "gain"]) $(c).addEventListener("input", modifie);
   for (const o of document.querySelectorAll(".onglet")) {
@@ -608,12 +630,15 @@ function brancher() {
       if (b.dataset.action === "supprimer") supprimer(id);
     };
   }
-  const fermerMenu = () => { $("menu").hidden = true; };
-  document.addEventListener("mousedown", (e) => { if (!$("menu").contains(e.target)) fermerMenu(); });
+  const fermerMenu = () => { $("menu").hidden = true; $("menu-onde").hidden = true; };
+  document.addEventListener("mousedown", (e) => {
+    if (!$("menu").contains(e.target)) $("menu").hidden = true;
+    if (!$("menu-onde").contains(e.target)) $("menu-onde").hidden = true;
+  });
   window.addEventListener("blur", fermerMenu);
   window.addEventListener("resize", fermerMenu);
   document.addEventListener("scroll", fermerMenu, true);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("menu").hidden = true; });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") fermerMenu(); });
   // Pas de menu « Retour / Actualiser » du navigateur, sauf dans les champs (copier-coller)
   document.addEventListener("contextmenu", (e) => {
     if (!["INPUT", "TEXTAREA"].includes(e.target.tagName)) e.preventDefault();
@@ -651,10 +676,12 @@ function brancher() {
 
   // Espace = écouter la sélection (hors des champs de saisie)
   document.addEventListener("keydown", (e) => {
-    if (e.code === "Space" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName) && etat.courant) {
-      e.preventDefault();
-      Son.lireSelection(vitesse());
-    }
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName) || !etat.courant) return;
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (e.code === "Space") { e.preventDefault(); Son.lireSelection(vitesse()); }
+    else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); Son.supprimerSelection(); }
+    else if (ctrl && e.key.toLowerCase() === "z" && !e.shiftKey) { e.preventDefault(); Son.annuler(); }
+    else if (ctrl && (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))) { e.preventDefault(); Son.retablir(); }
   });
 }
 

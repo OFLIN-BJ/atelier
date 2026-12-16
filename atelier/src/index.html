@@ -71,17 +71,24 @@
             </select>
           </label>
           <span class="espace"></span>
-          <button id="tout-selectionner" class="secondaire">Tout garder</button>
           <button id="dupliquer" class="secondaire" title="Copie de l'enregistrement complet, pour sélectionner et transcrire une autre partie">⧉ Dupliquer</button>
         </div>
 
         <div class="panneau-onglet" data-panneau="edition" hidden>
           <div class="groupe">
+            <span class="titre-groupe">Montage</span>
+            <button id="supprimer-selection" title="Suppr">✂ Supprimer la sélection</button>
+            <button id="garder-selection" title="Ne garder que la partie sélectionnée">Garder seulement la sélection</button>
+            <span class="espace"></span>
+            <button id="annuler" class="secondaire" title="Ctrl+Z">↶ Annuler</button>
+            <button id="retablir" class="secondaire" title="Ctrl+Y">↷ Rétablir</button>
+            <button id="reinitialiser" class="secondaire" title="Revenir à l'enregistrement complet, sans montage">↺ Original</button>
+          </div>
+          <div class="groupe">
             <span class="titre-groupe">Silence</span>
-            <span class="discret">curseur <strong id="curseur">0:00.0</strong> <span class="aide-mini">(clic sur la forme d'onde)</span></span>
+            <span class="discret">au curseur <strong id="curseur">0:00.0</strong></span>
             <label><input id="silence-duree" type="number" min="0.05" max="3" step="0.05" value="0.5"> s</label>
-            <button id="ajouter-silence">+ Insérer au curseur</button>
-            <span id="liste-silences" class="puces"></span>
+            <button id="ajouter-silence">+ Insérer un blanc</button>
           </div>
           <div class="groupe">
             <span class="titre-groupe">Fondus</span>
@@ -93,6 +100,13 @@
             <input id="gain" type="range" min="-12" max="12" step="0.5" value="0">
             <strong id="gain-valeur">0 dB</strong>
             <button id="gain-zero" class="secondaire">0</button>
+          </div>
+          <div class="groupe">
+            <span class="titre-groupe">Vitesse</span>
+            <input id="vitesse-fichier" type="range" min="0.5" max="1.5" step="0.05" value="1">
+            <strong id="vitesse-fichier-valeur">1×</strong>
+            <button id="vitesse-zero" class="secondaire">1×</button>
+            <span class="discret">du fichier exporté (la voix garde sa hauteur)</span>
           </div>
         </div>
 
@@ -208,6 +222,18 @@
   <div id="menu" class="menu" hidden>
     <button data-action="dupliquer">⧉ Dupliquer (pour une autre partie)</button>
     <button data-action="supprimer" class="danger">Supprimer</button>
+  </div>
+
+  <div id="menu-onde" class="menu" hidden>
+    <div class="menu-ligne"><span>Insérer un blanc ici :</span>
+      <button data-blanc="0.25">0,25 s</button><button data-blanc="0.5">0,5 s</button><button data-blanc="1">1 s</button>
+    </div>
+    <button data-action="ecouter">▶ Écouter d'ici / la sélection <kbd>Espace</kbd></button>
+    <button data-action="supprimer" data-sel>✂ Supprimer la sélection <kbd>Suppr</kbd></button>
+    <button data-action="garder" data-sel>Garder seulement la sélection</button>
+    <button data-action="annuler">↶ Annuler <kbd>Ctrl+Z</kbd></button>
+    <button data-action="retablir">↷ Rétablir <kbd>Ctrl+Y</kbd></button>
+    <button data-action="original">↺ Revenir à l'original</button>
   </div>
 
   <div id="toasts" class="toasts"></div>

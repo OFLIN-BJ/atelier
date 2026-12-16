@@ -1,15 +1,16 @@
 //! Rendu audio par ffmpeg : découpe, nettoyage, silences insérés, volume, fondus.
 //!
 //! Tout est décrit dans `meta.edition` :
-//!   debut, fin            sélection dans l'enregistrement d'origine (secondes ; fin = null → jusqu'au bout)
+//!   pistes                le montage : [{ de, a }] morceaux de l'original, [{ silence }] blancs (3 s max)
+//!   debut, fin, silences  ancien format (avant les pistes), encore lu
 //!   duree_source          durée de l'enregistrement d'origine (fournie par l'interface)
+//!   vitesse               vitesse du fichier (0,5 à 2 ; la voix garde sa hauteur)
 //!   debruitage, volume    nettoyage (volume = égalisation EBU R128)
 //!   gain_db               volume en plus ou en moins, après l'égalisation
 //!   fondu_entree, fondu_sortie   durées des fondus (secondes)
 //!   silences              [{ t, duree }] : silence de `duree` s inséré à l'instant `t` de l'original  (3 s au plus)
 //!
-//! La vitesse de lecture de l'Atelier (0,5×, 0,75×) sert seulement à écouter : elle n'est
-//! jamais appliquée au fichier, qui garde le débit naturel de la voix.
+//! La vitesse d'écoute de l'Atelier ne touche pas le fichier ; seule `vitesse` le fait.
 
 use crate::outils;
 use serde_json::Value;
@@ -25,34 +26,61 @@ fn nombre(v: &Value) -> f64 {
 }
 
 pub struct Plan {
-    pub debut: f64,
-    pub fin: Option<f64>,
     pub graphe: String,
     pub duree_finale: f64,
 }
 
-/// Construit le graphe de filtres ffmpeg (entrée [0:a], sortie [out]).
-pub fn plan(edition: &Value) -> Plan {
-    let debut = nombre(&edition["debut"]).max(0.0);
-    let fin = edition["fin"].as_f64().filter(|f| *f > debut);
-    let duree_source = nombre(&edition["duree_source"]);
-    let longueur = match fin {
-        Some(f) => f - debut,
-        None if duree_source > debut => duree_source - debut,
-        None => 0.0,
-    };
+enum Morceau {
+    Son(f64, f64),
+    Blanc(f64),
+}
 
-    // silences : positions relatives au début de la sélection, dans l'ordre
+/// Le montage : `edition.pistes` s'il existe, sinon l'ancien format (debut / fin / silences).
+fn morceaux(edition: &Value) -> Vec<Morceau> {
+    if let Some(liste) = edition["pistes"].as_array().filter(|l| !l.is_empty()) {
+        return liste
+            .iter()
+            .filter_map(|p| {
+                if p.get("silence").map(|v| !v.is_null()).unwrap_or(false) {
+                    let d = nombre(&p["silence"]).min(3.0);
+                    (d > 0.0).then_some(Morceau::Blanc(d))
+                } else {
+                    let (de, a) = (nombre(&p["de"]).max(0.0), nombre(&p["a"]));
+                    (a > de).then_some(Morceau::Son(de, a))
+                }
+            })
+            .collect();
+    }
+    let debut = nombre(&edition["debut"]).max(0.0);
+    let fin = edition["fin"]
+        .as_f64()
+        .filter(|f| *f > debut)
+        .unwrap_or_else(|| nombre(&edition["duree_source"]).max(debut + 0.01));
     let mut silences: Vec<(f64, f64)> = edition["silences"]
         .as_array()
         .map(|l| {
             l.iter()
-                .map(|s| (nombre(&s["t"]) - debut, nombre(&s["duree"]).min(3.0)))
-                .filter(|(t, d)| *d > 0.0 && *t > 0.0 && (longueur == 0.0 || *t < longueur))
+                .map(|s| (nombre(&s["t"]), nombre(&s["duree"]).min(3.0)))
+                .filter(|(t, d)| *d > 0.0 && *t > debut && *t < fin)
                 .collect()
         })
         .unwrap_or_default();
     silences.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    let mut res = Vec::new();
+    let mut t = debut;
+    for (s, d) in silences {
+        res.push(Morceau::Son(t, s));
+        res.push(Morceau::Blanc(d));
+        t = s;
+    }
+    res.push(Morceau::Son(t, fin));
+    res
+}
+
+/// Construit le graphe de filtres ffmpeg (entrée [0:a], sortie [out]).
+pub fn plan(edition: &Value) -> Plan {
+    let liste = morceaux(edition);
+    let nb_sons = liste.iter().filter(|m| matches!(m, Morceau::Son(..))).count();
 
     let mut avant = vec!["aformat=sample_rates=48000:channel_layouts=mono".to_string()];
     if edition["debruitage"].as_bool().unwrap_or(false) {
@@ -61,30 +89,44 @@ pub fn plan(edition: &Value) -> Plan {
     }
 
     let mut g = String::new();
-    if silences.is_empty() {
-        g.push_str(&format!("[0:a]{}[a];", avant.join(",")));
-    } else {
-        let n = silences.len();
-        g.push_str(&format!("[0:a]{},asplit={}", avant.join(","), n + 1));
-        for i in 0..=n {
+    if nb_sons > 1 {
+        g.push_str(&format!("[0:a]{},asplit={}", avant.join(","), nb_sons));
+        for i in 0..nb_sons {
             g.push_str(&format!("[p{i}]"));
         }
         g.push(';');
-        let mut concat = String::new();
-        let mut precedent = 0.0;
-        for (i, (t, d)) in silences.iter().enumerate() {
-            g.push_str(&format!("[p{i}]atrim=start={precedent:.3}:end={t:.3},asetpts=PTS-STARTPTS[s{i}];"));
-            g.push_str(&format!("anullsrc=r=48000:cl=mono,atrim=duration={d:.3},asetpts=PTS-STARTPTS[z{i}];"));
-            concat.push_str(&format!("[s{i}][z{i}]"));
-            precedent = *t;
+    } else {
+        g.push_str(&format!("[0:a]{}[p0];", avant.join(",")));
+    }
+    let mut concat = String::new();
+    let (mut i_son, mut duree) = (0, 0.0);
+    for (k, m) in liste.iter().enumerate() {
+        match m {
+            Morceau::Son(de, a) => {
+                g.push_str(&format!("[p{i_son}]atrim=start={de:.3}:end={a:.3},asetpts=PTS-STARTPTS[m{k}];"));
+                i_son += 1;
+                duree += a - de;
+            }
+            Morceau::Blanc(d) => {
+                g.push_str(&format!("anullsrc=r=48000:cl=mono,atrim=duration={d:.3},asetpts=PTS-STARTPTS[m{k}];"));
+                duree += d;
+            }
         }
-        g.push_str(&format!("[p{n}]atrim=start={precedent:.3},asetpts=PTS-STARTPTS[s{n}];"));
-        concat.push_str(&format!("[s{n}]"));
-        g.push_str(&format!("{concat}concat=n={}:v=0:a=1[a];", 2 * n + 1));
+        concat.push_str(&format!("[m{k}]"));
+    }
+    if liste.is_empty() {
+        g.push_str("[p0]anull[a];");
+    } else {
+        g.push_str(&format!("{concat}concat=n={}:v=0:a=1[a];", liste.len()));
     }
 
-    let duree_finale = longueur + silences.iter().map(|s| s.1).sum::<f64>();
     let mut apres: Vec<String> = Vec::new();
+    // vitesse du fichier (sans changer la hauteur de la voix)
+    let vitesse = edition["vitesse"].as_f64().filter(|v| v.is_finite() && *v > 0.0).unwrap_or(1.0).clamp(0.5, 2.0);
+    if (vitesse - 1.0).abs() > 0.001 {
+        apres.push(format!("atempo={vitesse:.3}"));
+    }
+    let duree_finale = duree / vitesse;
     if edition["volume"].as_bool().unwrap_or(false) {
         apres.push("loudnorm=I=-18:TP=-2:LRA=11".into());
     }
@@ -104,19 +146,13 @@ pub fn plan(edition: &Value) -> Plan {
     apres.push("aresample=48000".into());
     g.push_str(&format!("[a]{}[out]", apres.join(",")));
 
-    Plan { debut, fin, graphe: g, duree_finale }
+    Plan { graphe: g, duree_finale }
 }
 
 pub fn rendre(ffmpeg: &str, entree: &Path, sortie: &Path, edition: &Value, format: Format) -> Result<(), String> {
     let p = plan(edition);
     let mut c = outils::commande(ffmpeg);
     c.args(["-y", "-loglevel", "error"]);
-    if p.debut > 0.0 {
-        c.args(["-ss", &format!("{:.3}", p.debut)]);
-    }
-    if let Some(f) = p.fin {
-        c.args(["-to", &format!("{f:.3}")]);
-    }
     c.arg("-i").arg(entree);
     c.args(["-filter_complex", &p.graphe, "-map", "[out]", "-ac", "1", "-vn"]);
     match format {
@@ -139,28 +175,40 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn graphe_simple() {
+    fn ancien_format() {
         let p = plan(&json!({"debut": 1.0, "fin": 3.0, "volume": true}));
         assert_eq!(p.duree_finale, 2.0);
-        assert!(p.graphe.starts_with("[0:a]aformat"));
+        assert!(p.graphe.contains("atrim=start=1.000:end=3.000"));
         assert!(p.graphe.contains("loudnorm"));
         assert!(p.graphe.ends_with("[out]"));
     }
 
     #[test]
-    fn graphe_silences_fondus() {
+    fn ancien_format_silences() {
         let p = plan(&json!({
             "debut": 1.0, "fin": null, "duree_source": 5.0,
             "silences": [{"t": 3.0, "duree": 0.5}, {"t": 2.0, "duree": 0.25}, {"t": 9.0, "duree": 1}],
             "fondu_entree": 0.2, "fondu_sortie": 0.3, "gain_db": -3
         }));
-        // 4 s de sélection + 0,75 s de silences (celui à 9 s est hors sélection)
         assert!((p.duree_finale - 4.75).abs() < 1e-9);
         assert!(p.graphe.contains("asplit=3"));
         assert!(p.graphe.contains("concat=n=5"));
-        assert!(p.graphe.contains("atrim=start=0.000:end=1.000"));
         assert!(p.graphe.contains("afade=t=out:st=4.450:d=0.300"));
         assert!(p.graphe.contains("volume=-3.0dB"));
+    }
+
+    #[test]
+    fn montage_et_vitesse() {
+        let p = plan(&json!({
+            "pistes": [{"de": 0.5, "a": 1.5}, {"silence": 0.5}, {"de": 2.0, "a": 3.0}, {"silence": 9}],
+            "vitesse": 0.5, "fondu_sortie": 0.2
+        }));
+        // 1 + 0,5 + 1 + 3 (silence plafonné) = 5,5 s, ralenti ×0,5 → 11 s
+        assert!((p.duree_finale - 11.0).abs() < 1e-9);
+        assert!(p.graphe.contains("asplit=2"));
+        assert!(p.graphe.contains("concat=n=4"));
+        assert!(p.graphe.contains("atempo=0.500"));
+        assert!(p.graphe.contains("afade=t=out:st=10.800:d=0.200"));
     }
 }
 
@@ -172,8 +220,8 @@ mod essai_ffmpeg {
     #[test]
     #[ignore]
     fn essai_reel() {
-        let e = json!({"debut": 0.5, "fin": null, "duree_source": 3.0, "debruitage": true, "volume": true,
-            "silences": [{"t": 1.5, "duree": 0.5}], "fondu_entree": 0.2, "fondu_sortie": 0.4, "gain_db": -2});
+        let e = json!({"pistes": [{"de": 0.5, "a": 1.5}, {"silence": 0.5}, {"de": 1.5, "a": 3.0}],
+            "debruitage": true, "volume": true, "vitesse": 0.75, "fondu_entree": 0.2, "fondu_sortie": 0.4, "gain_db": -2});
         rendre("ffmpeg", Path::new("/tmp/test.webm"), Path::new("/tmp/essai.ogg"), &e, Format::Opus).unwrap();
         rendre("ffmpeg", Path::new("/tmp/test.webm"), Path::new("/tmp/essai.wav"), &e, Format::Wav).unwrap();
     }

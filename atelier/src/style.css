@@ -124,3 +124,7 @@ pre.yaml.vide { color: var(--discret); font-family: inherit; }
 .copie { color: var(--discret); }
 .resultat { width: 100%; }
 #onde-resultat { width: 100%; height: 70px; display: block; background: color-mix(in srgb, var(--fond) 60%, transparent); border-radius: 6px; }
+.menu button:disabled { opacity: .4; }
+.menu kbd { float: right; margin-left: 16px; }
+.menu-ligne { display: flex; align-items: center; gap: 4px; padding: 4px 10px 6px; border-bottom: 1px solid var(--bord); margin-bottom: 4px; }
+.menu-ligne button { border: 1px solid var(--bord); padding: 3px 8px; }

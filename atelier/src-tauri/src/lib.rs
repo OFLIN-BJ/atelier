@@ -80,6 +80,8 @@ fn dupliquer_extrait(app: AppHandle, id: String) -> Result<Value, String> {
     copie["segmentation"] = json!([]);
     copie["edition"]["debut"] = json!(0.0);
     copie["edition"]["fin"] = Value::Null;
+    copie["edition"]["silences"] = json!([]);
+    copie["edition"]["pistes"] = Value::Null; // la copie repart de l'enregistrement complet
     stockage::ecrire_meta(&cible, &copie)?;
     Ok(copie)
 }
