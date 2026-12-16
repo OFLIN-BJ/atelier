@@ -122,3 +122,5 @@ pre.yaml.vide { color: var(--discret); font-family: inherit; }
 .menu button { border: 0; text-align: left; border-radius: 5px; padding: 7px 10px; background: none; }
 .menu button:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .copie { color: var(--discret); }
+.resultat { width: 100%; }
+#onde-resultat { width: 100%; height: 70px; display: block; background: color-mix(in srgb, var(--fond) 60%, transparent); border-radius: 6px; }

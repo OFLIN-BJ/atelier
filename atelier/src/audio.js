@@ -208,7 +208,7 @@ const Son = (() => {
     let pcm = (await hors.startRendering()).getChannelData(0);
 
     const silences = (edition.silences || [])
-      .map((x) => ({ i: Math.round((x.t - debut) * taux), n: Math.round(Math.min(10, x.duree) * taux) }))
+      .map((x) => ({ i: Math.round((x.t - debut) * taux), n: Math.round(Math.min(3, x.duree) * taux) }))
       .filter((x) => x.i > 0 && x.i < pcm.length && x.n > 0)
       .sort((a, b) => a.i - b.i);
     if (silences.length) {
@@ -242,6 +242,34 @@ const Son = (() => {
     return new Uint8Array(vue.buffer);
   }
 
+  // Forme d'onde du résultat final (silences = vrais blancs, fondus et volume appliqués).
+  async function dessinerResultat(toile, octets) {
+    const contexte = new AudioContext();
+    let b;
+    try {
+      b = await contexte.decodeAudioData(octets.slice(0));
+    } finally {
+      contexte.close();
+    }
+    const dpr = window.devicePixelRatio || 1;
+    const l = toile.clientWidth, h = toile.clientHeight;
+    toile.width = l * dpr;
+    toile.height = h * dpr;
+    const c = toile.getContext("2d");
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, l, h);
+    const d = b.getChannelData(0);
+    const pas = Math.max(1, Math.floor(d.length / l));
+    c.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--onde-sel");
+    for (let x = 0; x < l; x++) {
+      let max = 0;
+      for (let i = x * pas; i < (x + 1) * pas && i < d.length; i += 4) max = Math.max(max, Math.abs(d[i]));
+      const hh = Math.max(1, max * (h - 6));
+      c.fillRect(x, (h - hh) / 2, 1, hh);
+    }
+    return b.duration;
+  }
+
   function definirDecor(d) {
     decor = { silences: d.silences || [], fondu_entree: d.fondu_entree || 0, fondu_sortie: d.fondu_sortie || 0 };
     dessiner();
@@ -256,7 +284,7 @@ const Son = (() => {
     return a;
   }
 
-  return { init, charger, lireSelection, lireTout, arreter, toutGarder, rendreWav, lireBlob, fmt, definirDecor,
+  return { init, charger, lireSelection, lireTout, arreter, toutGarder, rendreWav, lireBlob, fmt, definirDecor, dessinerResultat,
     get selection() { return { ...selection }; },
     get curseur() { return curseur; },
     get duree() { return duree(); } };

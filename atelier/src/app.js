@@ -293,6 +293,7 @@ function afficherEdition() {
   const total = Math.max(0, fin - debut) + silences.reduce((s, x) => s + x.duree, 0);
   $("duree-finale").textContent = Son.duree ? `durée finale ${total.toFixed(1)} s` : "";
   Son.definirDecor(ed);
+  resultatSiVisible();
 }
 
 function ajouterSilence() {
@@ -303,10 +304,36 @@ function ajouterSilence() {
   if (!(t > (ed.debut || 0) && t < fin)) {
     return toast("Clique d'abord sur la forme d'onde, à l'intérieur de la sélection, là où tu veux le silence.", true);
   }
-  const duree = Math.min(10, Math.max(0.05, parseFloat($("silence-duree").value) || 0.5));
+  const duree = Math.min(3, Math.max(0.05, parseFloat($("silence-duree").value) || 0.5));
+  $("silence-duree").value = duree;
   ed.silences = [...(ed.silences || []), { t, duree }].sort((a, b) => a.t - b.t);
   etat.courant.edition = ed;
   modifie();
+}
+
+// Rendu du son final (ffmpeg s'il est là, sinon dans la fenêtre) + sa forme d'onde dans l'onglet Sortie.
+async function rendreResultat() {
+  if (!etat.courant) return null;
+  lireFormulaire();
+  try {
+    const r = etat.ffmpeg.opus
+      ? { octets: await invoke("apercu_traite", { id: etat.courant.id, meta: etat.courant }), type: "audio/ogg" }
+      : { octets: (await Son.rendreWav(etat.courant.edition)).buffer, type: "audio/wav" };
+    const duree = await Son.dessinerResultat($("onde-resultat"), r.octets);
+    $("resultat-info").innerHTML = `<span>résultat final : ${duree.toFixed(2)} s</span><span>c'est ce son-là qui sera exporté</span>`;
+    return r;
+  } catch (e) {
+    toast("Rendu impossible : " + e, true);
+    return null;
+  }
+}
+
+// Onglet Sortie ouvert : le résultat se redessine après chaque modification
+let minuterieResultat = null;
+function resultatSiVisible() {
+  if (document.querySelector('[data-panneau="sortie"]').hidden) return;
+  clearTimeout(minuterieResultat);
+  minuterieResultat = setTimeout(rendreResultat, 600);
 }
 
 // Le rendu WAV fait dans la fenêtre (sans ffmpeg) suit les mêmes réglages
@@ -542,17 +569,8 @@ function brancher() {
   $("stop").onclick = () => Son.arreter();
   $("tout-selectionner").onclick = () => Son.toutGarder();
   $("ecouter-traite").onclick = async () => {
-    lireFormulaire();
-    try {
-      if (etat.ffmpeg.opus) {
-        const octets = await invoke("apercu_traite", { id: etat.courant.id, meta: etat.courant });
-        Son.lireBlob(octets, "audio/ogg", vitesse());
-      } else {
-        Son.lireBlob(await Son.rendreWav(etat.courant.edition), "audio/wav", vitesse());
-      }
-    } catch (e) {
-      toast("Aperçu impossible : " + e, true);
-    }
+    const r = await rendreResultat();
+    if (r) Son.lireBlob(r.octets, r.type, vitesse());
   };
   $("ouvrir-lecteur").onclick = async () => {
     lireFormulaire();
@@ -571,6 +589,7 @@ function brancher() {
     o.onclick = () => {
       document.querySelectorAll(".onglet").forEach((x) => x.classList.toggle("actif", x === o));
       document.querySelectorAll(".panneau-onglet").forEach((p) => (p.hidden = p.dataset.panneau !== o.dataset.onglet));
+      if (o.dataset.onglet === "sortie") rendreResultat();
     };
   }
 

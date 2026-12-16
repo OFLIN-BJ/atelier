@@ -6,7 +6,7 @@
 //!   debruitage, volume    nettoyage (volume = égalisation EBU R128)
 //!   gain_db               volume en plus ou en moins, après l'égalisation
 //!   fondu_entree, fondu_sortie   durées des fondus (secondes)
-//!   silences              [{ t, duree }] : silence de `duree` s inséré à l'instant `t` de l'original
+//!   silences              [{ t, duree }] : silence de `duree` s inséré à l'instant `t` de l'original  (3 s au plus)
 //!
 //! La vitesse de lecture de l'Atelier (0,5×, 0,75×) sert seulement à écouter : elle n'est
 //! jamais appliquée au fichier, qui garde le débit naturel de la voix.
@@ -47,7 +47,7 @@ pub fn plan(edition: &Value) -> Plan {
         .as_array()
         .map(|l| {
             l.iter()
-                .map(|s| (nombre(&s["t"]) - debut, nombre(&s["duree"]).min(10.0)))
+                .map(|s| (nombre(&s["t"]) - debut, nombre(&s["duree"]).min(3.0)))
                 .filter(|(t, d)| *d > 0.0 && *t > 0.0 && (longueur == 0.0 || *t < longueur))
                 .collect()
         })

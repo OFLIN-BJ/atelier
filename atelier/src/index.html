@@ -79,7 +79,7 @@
           <div class="groupe">
             <span class="titre-groupe">Silence</span>
             <span class="discret">curseur <strong id="curseur">0:00.0</strong> <span class="aide-mini">(clic sur la forme d'onde)</span></span>
-            <label><input id="silence-duree" type="number" min="0.05" max="10" step="0.05" value="0.5"> s</label>
+            <label><input id="silence-duree" type="number" min="0.05" max="3" step="0.05" value="0.5"> s</label>
             <button id="ajouter-silence">+ Insérer au curseur</button>
             <span id="liste-silences" class="puces"></span>
           </div>
@@ -106,6 +106,10 @@
           <button id="ecouter-traite" title="Écouter ici le résultat final : découpe, nettoyage, silences, volume, fondus">▶ Écouter le résultat</button>
           <button id="ouvrir-lecteur" class="secondaire" title="Ouvre le résultat dans le lecteur audio de Windows">🎧 Ouvrir dans le lecteur Windows</button>
           <button id="ouvrir-son-exporte" class="secondaire" title="Ouvre le fichier .ogg exporté, tel qu'il partira dans gunble">Ouvrir le son exporté</button>
+          <div class="resultat">
+            <canvas id="onde-resultat"></canvas>
+            <div id="resultat-info" class="onde-temps"></div>
+          </div>
         </div>
 
         <div class="formulaire">
