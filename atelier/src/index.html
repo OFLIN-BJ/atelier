@@ -50,23 +50,62 @@
           <canvas id="onde"></canvas>
           <div id="onde-temps" class="onde-temps"></div>
         </div>
-        <div class="commandes">
+        <div class="onglets" role="tablist">
+          <button class="onglet actif" data-onglet="lecture">Lecture</button>
+          <button class="onglet" data-onglet="edition">Édition</button>
+          <button class="onglet" data-onglet="nettoyage">Nettoyage</button>
+          <button class="onglet" data-onglet="sortie">Sortie</button>
+          <span class="espace"></span>
+          <span id="duree-finale" class="discret"></span>
+        </div>
+
+        <div class="panneau-onglet" data-panneau="lecture">
           <button id="lire-selection" title="Espace">▶ Sélection</button>
           <button id="lire-tout">▶ Tout</button>
           <button id="stop">■</button>
-          <label>Vitesse
-            <select id="vitesse">
+          <label>Vitesse d'écoute
+            <select id="vitesse" title="Pour transcrire plus facilement. Le fichier exporté garde toujours la vitesse naturelle.">
               <option value="1">1×</option>
               <option value="0.75">0,75×</option>
               <option value="0.5">0,5×</option>
             </select>
           </label>
+          <span class="espace"></span>
           <button id="tout-selectionner" class="secondaire">Tout garder</button>
           <button id="dupliquer" class="secondaire" title="Copie de l'enregistrement complet, pour sélectionner et transcrire une autre partie">⧉ Dupliquer</button>
-          <span class="espace"></span>
-          <label><input type="checkbox" id="debruitage"> Débruitage</label>
-          <label><input type="checkbox" id="volume"> Volume égalisé</label>
-          <button id="ecouter-traite" class="secondaire" title="Écouter le résultat découpé et filtré par ffmpeg">▶ Résultat</button>
+        </div>
+
+        <div class="panneau-onglet" data-panneau="edition" hidden>
+          <div class="groupe">
+            <span class="titre-groupe">Silence</span>
+            <span class="discret">curseur <strong id="curseur">0:00.0</strong> <span class="aide-mini">(clic sur la forme d'onde)</span></span>
+            <label><input id="silence-duree" type="number" min="0.05" max="10" step="0.05" value="0.5"> s</label>
+            <button id="ajouter-silence">+ Insérer au curseur</button>
+            <span id="liste-silences" class="puces"></span>
+          </div>
+          <div class="groupe">
+            <span class="titre-groupe">Fondus</span>
+            <label>Entrée <input id="fondu-entree" type="number" min="0" max="5" step="0.05" value="0"> s</label>
+            <label>Sortie <input id="fondu-sortie" type="number" min="0" max="5" step="0.05" value="0"> s</label>
+          </div>
+          <div class="groupe">
+            <span class="titre-groupe">Volume</span>
+            <input id="gain" type="range" min="-12" max="12" step="0.5" value="0">
+            <strong id="gain-valeur">0 dB</strong>
+            <button id="gain-zero" class="secondaire">0</button>
+          </div>
+        </div>
+
+        <div class="panneau-onglet" data-panneau="nettoyage" hidden>
+          <label title="Coupe les graves parasites et réduit le souffle"><input type="checkbox" id="debruitage"> Débruitage</label>
+          <label title="Met tous les extraits au même niveau sonore (norme EBU R128)"><input type="checkbox" id="volume"> Volume égalisé</label>
+          <span class="discret">Le réglage « Volume » de l'onglet Édition s'ajoute après l'égalisation.</span>
+        </div>
+
+        <div class="panneau-onglet" data-panneau="sortie" hidden>
+          <button id="ecouter-traite" title="Écouter ici le résultat final : découpe, nettoyage, silences, volume, fondus">▶ Écouter le résultat</button>
+          <button id="ouvrir-lecteur" class="secondaire" title="Ouvre le résultat dans le lecteur audio de Windows">🎧 Ouvrir dans le lecteur Windows</button>
+          <button id="ouvrir-son-exporte" class="secondaire" title="Ouvre le fichier .ogg exporté, tel qu'il partira dans gunble">Ouvrir le son exporté</button>
         </div>
 
         <div class="formulaire">

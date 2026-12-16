@@ -49,7 +49,6 @@ async function majPastilles() {
   pf.title = etat.ffmpeg.present
     ? "Découpe, débruitage et volume faits par ffmpeg, export en .ogg"
     : "Découpe dans la fenêtre, export en .wav. Installe ffmpeg pour le débruitage et l'.ogg.";
-  $("ecouter-traite").disabled = !etat.ffmpeg.present;
   $("debruitage").disabled = $("volume").disabled = !etat.ffmpeg.present;
 
   await majPastilleDepot();
@@ -160,6 +159,13 @@ async function ouvrir(id) {
   try {
     const octets = await invoke("audio_extrait", { id });
     await Son.charger(octets, m.type_mime, m.edition);
+    // la durée de l'original sert au rendu (fondu de sortie) : on la garde dans la fiche
+    if (etat.courant?.id === id && Math.abs((etat.courant.edition?.duree_source || 0) - Son.duree) > 0.01) {
+      etat.courant.edition = { ...etat.courant.edition, duree_source: Math.round(Son.duree * 1000) / 1000 };
+      $("enregistre").textContent = "…";
+      enregistrerMaintenant();
+    }
+    afficherEdition();
   } catch (e) {
     toast("Impossible de lire ce son : " + e, true);
   }
@@ -172,6 +178,10 @@ function remplirFormulaire() {
   $("type").value = m.type || "phrase";
   $("debruitage").checked = !!m.edition?.debruitage;
   $("volume").checked = !!m.edition?.volume;
+  $("fondu-entree").value = m.edition?.fondu_entree || 0;
+  $("fondu-sortie").value = m.edition?.fondu_sortie || 0;
+  $("gain").value = m.edition?.gain_db || 0;
+  afficherEdition();
   afficherStatut();
   afficherMots();
 }
@@ -212,7 +222,16 @@ function lireFormulaire() {
   for (const c of ["goun", "fr", "fr_literal", "note"]) m[c] = $(c).value;
   m.langue = $("langue").value;
   m.type = $("type").value;
-  m.edition = { ...m.edition, debruitage: $("debruitage").checked, volume: $("volume").checked };
+  m.edition = {
+    ...m.edition,
+    debruitage: $("debruitage").checked,
+    volume: $("volume").checked,
+    fondu_entree: Math.max(0, parseFloat($("fondu-entree").value) || 0),
+    fondu_sortie: Math.max(0, parseFloat($("fondu-sortie").value) || 0),
+    gain_db: parseFloat($("gain").value) || 0,
+    silences: m.edition?.silences || [],
+  };
+  afficherEdition();
 }
 
 // Enregistrement automatique, un instant après la dernière modification.
@@ -249,6 +268,49 @@ async function enregistrerMaintenant() {
     toast("Enregistrement impossible : " + e, true);
   }
 }
+
+// ------------------------------------------------------------------ édition audio
+
+function afficherEdition() {
+  const ed = etat.courant?.edition || {};
+  const g = parseFloat(ed.gain_db) || 0;
+  $("gain-valeur").textContent = `${g > 0 ? "+" : ""}${g} dB`;
+  const debut = ed.debut || 0;
+  const fin = ed.fin ?? Son.duree;
+  const silences = (ed.silences || []).filter((x) => x.t > debut && x.t < fin);
+  const ul = $("liste-silences");
+  ul.innerHTML = "";
+  (ed.silences || []).forEach((x, i) => {
+    const p = document.createElement("span");
+    p.className = "puce";
+    p.innerHTML = `${Son.fmt(x.t)} · ${x.duree} s<button title="Retirer">×</button>`;
+    p.querySelector("button").onclick = () => {
+      etat.courant.edition.silences.splice(i, 1);
+      modifie();
+    };
+    ul.append(p);
+  });
+  const total = Math.max(0, fin - debut) + silences.reduce((s, x) => s + x.duree, 0);
+  $("duree-finale").textContent = Son.duree ? `durée finale ${total.toFixed(1)} s` : "";
+  Son.definirDecor(ed);
+}
+
+function ajouterSilence() {
+  if (!etat.courant) return;
+  const t = Son.curseur;
+  const ed = etat.courant.edition || {};
+  const fin = ed.fin ?? Son.duree;
+  if (!(t > (ed.debut || 0) && t < fin)) {
+    return toast("Clique d'abord sur la forme d'onde, à l'intérieur de la sélection, là où tu veux le silence.", true);
+  }
+  const duree = Math.min(10, Math.max(0.05, parseFloat($("silence-duree").value) || 0.5));
+  ed.silences = [...(ed.silences || []), { t, duree }].sort((a, b) => a.t - b.t);
+  etat.courant.edition = ed;
+  modifie();
+}
+
+// Le rendu WAV fait dans la fenêtre (sans ffmpeg) suit les mêmes réglages
+const wavSiBesoin = async () => (etat.ffmpeg.opus ? null : Array.from(await Son.rendreWav(etat.courant.edition)));
 
 // ------------------------------------------------------------------ mots et dictionnaire
 
@@ -355,8 +417,7 @@ async function exporterFichier(silencieux) {
   etat.exportEnCours = true;
   $("exporter").disabled = true;
   try {
-    let audioWav = null;
-    if (!etat.ffmpeg.opus) audioWav = Array.from(await Son.rendreWav());
+    const audioWav = await wavSiBesoin();
     const m = await invoke("exporter_extrait", { id: etat.courant.id, audioWav });
     if (etat.courant?.id === m.id) Object.assign(etat.courant, { statut: m.statut, export: m.export });
     const i = etat.extraits.findIndex((x) => x.id === m.id);
@@ -465,11 +526,16 @@ async function enregistrerReglages(e) {
 // ------------------------------------------------------------------ démarrage
 
 function brancher() {
-  Son.init($("onde"), $("onde-temps"), (sel) => {
-    if (!etat.courant) return;
-    etat.courant.edition = { ...etat.courant.edition, debut: sel.debut, fin: sel.fin };
-    modifie();
-  });
+  Son.init(
+    $("onde"),
+    $("onde-temps"),
+    (sel) => {
+      if (!etat.courant) return;
+      etat.courant.edition = { ...etat.courant.edition, debut: sel.debut, fin: sel.fin };
+      modifie();
+    },
+    (t) => { $("curseur").textContent = Son.fmt(t); }
+  );
   const vitesse = () => parseFloat($("vitesse").value);
   $("lire-selection").onclick = () => Son.lireSelection(vitesse());
   $("lire-tout").onclick = () => Son.lireTout(vitesse());
@@ -478,12 +544,35 @@ function brancher() {
   $("ecouter-traite").onclick = async () => {
     lireFormulaire();
     try {
-      const octets = await invoke("apercu_traite", { id: etat.courant.id, meta: etat.courant });
-      Son.lireBlob(octets, "audio/ogg", vitesse());
+      if (etat.ffmpeg.opus) {
+        const octets = await invoke("apercu_traite", { id: etat.courant.id, meta: etat.courant });
+        Son.lireBlob(octets, "audio/ogg", vitesse());
+      } else {
+        Son.lireBlob(await Son.rendreWav(etat.courant.edition), "audio/wav", vitesse());
+      }
     } catch (e) {
       toast("Aperçu impossible : " + e, true);
     }
   };
+  $("ouvrir-lecteur").onclick = async () => {
+    lireFormulaire();
+    try {
+      await invoke("ouvrir_dans_lecteur", { id: etat.courant.id, meta: etat.courant, audioWav: await wavSiBesoin() });
+    } catch (e) {
+      toast("Impossible d'ouvrir le lecteur : " + e, true);
+    }
+  };
+  $("ouvrir-son-exporte").onclick = () =>
+    invoke("ouvrir_son_exporte", { id: etat.courant.id }).catch((e) => toast(String(e), true));
+  $("ajouter-silence").onclick = ajouterSilence;
+  $("gain-zero").onclick = () => { $("gain").value = 0; modifie(); };
+  for (const c of ["fondu-entree", "fondu-sortie", "gain"]) $(c).addEventListener("input", modifie);
+  for (const o of document.querySelectorAll(".onglet")) {
+    o.onclick = () => {
+      document.querySelectorAll(".onglet").forEach((x) => x.classList.toggle("actif", x === o));
+      document.querySelectorAll(".panneau-onglet").forEach((p) => (p.hidden = p.dataset.panneau !== o.dataset.onglet));
+    };
+  }
 
   $("titre").addEventListener("input", () => { modifie(); majNomFichier(); });
   for (const c of ["goun", "fr", "fr_literal", "note", "langue", "type", "debruitage", "volume"]) {

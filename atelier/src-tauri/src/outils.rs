@@ -49,37 +49,6 @@ fn erreur_sortie(o: &Output) -> String {
     dernier.into_iter().rev().collect::<Vec<_>>().join(" | ")
 }
 
-/// Découpe [debut, fin], filtre et encode en Opus mono (.ogg).
-pub fn ffmpeg_rendu(
-    ffmpeg: &str,
-    entree: &Path,
-    sortie: &Path,
-    debut: f64,
-    fin: Option<f64>,
-    filtres: &[String],
-) -> Result<(), String> {
-    let mut c = commande(ffmpeg);
-    c.args(["-y", "-loglevel", "error"]);
-    if debut > 0.0 {
-        c.args(["-ss", &format!("{debut:.3}")]);
-    }
-    if let Some(f) = fin {
-        c.args(["-to", &format!("{f:.3}")]);
-    }
-    c.arg("-i").arg(entree);
-    if !filtres.is_empty() {
-        c.args(["-af", &filtres.join(",")]);
-    }
-    c.args(["-ac", "1", "-ar", "48000", "-c:a", "libopus", "-b:a", "48k", "-vn"]);
-    c.arg(sortie);
-    let o = c.output().map_err(|e| format!("ffmpeg introuvable : {e}"))?;
-    if o.status.success() {
-        Ok(())
-    } else {
-        Err(format!("ffmpeg : {}", erreur_sortie(&o)))
-    }
-}
-
 pub fn git(depot: &Path, args: &[&str]) -> Result<String, String> {
     let o = commande("git")
         .arg("-C")
@@ -137,5 +106,16 @@ pub fn montrer_dans_explorateur(dossier: &Path, fichier: Option<&Path>) -> Resul
         let _ = fichier;
         commande("xdg-open").arg(dossier).spawn()
     };
+    r.map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Ouvre un fichier avec le programme par défaut (le lecteur audio de Windows pour un .wav).
+pub fn ouvrir_fichier(fichier: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    let r = commande("explorer").arg(fichier).spawn();
+    #[cfg(target_os = "macos")]
+    let r = commande("open").arg(fichier).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let r = commande("xdg-open").arg(fichier).spawn();
     r.map(|_| ()).map_err(|e| e.to_string())
 }

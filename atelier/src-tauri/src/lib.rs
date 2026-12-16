@@ -3,6 +3,7 @@
 mod depot;
 mod export;
 mod outils;
+mod rendu;
 mod serveur;
 mod stockage;
 
@@ -169,36 +170,47 @@ fn ouvrir_lien(url: String) -> Result<(), String> {
 
 // ------------------------------------------------------------------ rendu audio
 
-fn filtres(meta: &Value) -> Vec<String> {
-    let mut f = Vec::new();
-    if meta["edition"]["debruitage"].as_bool().unwrap_or(false) {
-        f.push("highpass=f=70".to_string());
-        f.push("afftdn=nf=-25".to_string());
-    }
-    if meta["edition"]["volume"].as_bool().unwrap_or(false) {
-        f.push("loudnorm=I=-18:TP=-2:LRA=11".to_string());
-    }
-    f
-}
-
-fn bornes(meta: &Value) -> (f64, Option<f64>) {
-    let debut = meta["edition"]["debut"].as_f64().unwrap_or(0.0).max(0.0);
-    let fin = meta["edition"]["fin"].as_f64().filter(|f| *f > debut);
-    (debut, fin)
-}
-
-/// Écoute du résultat traité par ffmpeg (découpe + débruitage + volume), sans rien exporter.
+/// Écoute du résultat (découpe, nettoyage, silences, volume, fondus) rendu par ffmpeg, sans rien exporter.
 #[tauri::command]
 async fn apercu_traite(app: AppHandle, id: String, meta: Value) -> Result<tauri::ipc::Response, String> {
     let r = stockage::lire_reglages(&app);
     let dossier = stockage::dossier_extrait(&app, &id)?;
     let original = stockage::fichier_original(&dossier, &stockage::lire_meta(&dossier)?);
     let sortie = std::env::temp_dir().join(format!("atelier-apercu-{id}.ogg"));
-    let (debut, fin) = bornes(&meta);
-    outils::ffmpeg_rendu(&outils::chemin_ffmpeg(&r.ffmpeg), &original, &sortie, debut, fin, &filtres(&meta))?;
+    rendu::rendre(&outils::chemin_ffmpeg(&r.ffmpeg), &original, &sortie, &meta["edition"], rendu::Format::Opus)?;
     let octets = fs::read(&sortie).map_err(|e| e.to_string())?;
     let _ = fs::remove_file(&sortie);
     Ok(tauri::ipc::Response::new(octets))
+}
+
+/// Rend le résultat en WAV et l'ouvre dans le lecteur par défaut de Windows.
+/// `audio_wav` : rendu fait par l'interface quand ffmpeg est absent.
+#[tauri::command]
+async fn ouvrir_dans_lecteur(app: AppHandle, id: String, meta: Value, audio_wav: Option<Vec<u8>>) -> Result<(), String> {
+    let r = stockage::lire_reglages(&app);
+    let dossier = stockage::dossier_extrait(&app, &id)?;
+    let sortie = std::env::temp_dir().join(format!("Atelier - {}.wav", export::identifiant(&meta)));
+    match audio_wav {
+        Some(wav) => fs::write(&sortie, wav).map_err(|e| e.to_string())?,
+        None => {
+            let original = stockage::fichier_original(&dossier, &stockage::lire_meta(&dossier)?);
+            rendu::rendre(&outils::chemin_ffmpeg(&r.ffmpeg), &original, &sortie, &meta["edition"], rendu::Format::Wav)?
+        }
+    }
+    outils::ouvrir_fichier(&sortie)
+}
+
+/// Ouvre le son exporté (en attente de publication) dans le lecteur par défaut.
+#[tauri::command]
+fn ouvrir_son_exporte(app: AppHandle, id: String) -> Result<(), String> {
+    let dossier = stockage::dossier_extrait(&app, &id)?;
+    let meta = stockage::lire_meta(&dossier)?;
+    let rel = meta["export"]["audio"].as_str().ok_or("Cet extrait n'a pas encore été exporté.")?;
+    let f = depot::dossier_export(&app).join(rel);
+    if !f.is_file() {
+        return Err("Le son a déjà été publié (il n'est plus dans les exports) : utilise « Ouvrir dans le lecteur ».".into());
+    }
+    outils::ouvrir_fichier(&f)
 }
 
 // ------------------------------------------------------------------ export, publication
@@ -242,8 +254,7 @@ async fn exporter_extrait(app: AppHandle, id: String, audio_wav: Option<Vec<u8>>
         fs::rename(ancien_son.unwrap(), &chemin_audio).map_err(|e| e.to_string())?;
     } else if avec_ffmpeg {
         let original = stockage::fichier_original(&dossier, &meta);
-        let (debut, fin) = bornes(&meta);
-        outils::ffmpeg_rendu(&ffmpeg, &original, &chemin_audio, debut, fin, &filtres(&meta))?;
+        rendu::rendre(&ffmpeg, &original, &chemin_audio, &meta["edition"], rendu::Format::Opus)?;
     } else {
         let wav = audio_wav.ok_or("ffmpeg absent : l'interface doit fournir le son (WAV)")?;
         fs::write(&chemin_audio, wav).map_err(|e| e.to_string())?;
@@ -365,6 +376,8 @@ pub fn run() {
             apercu_yaml,
             ouvrir_export,
             apercu_traite,
+            ouvrir_dans_lecteur,
+            ouvrir_son_exporte,
             exporter_extrait,
             publier
         ])

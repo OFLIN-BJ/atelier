@@ -34,7 +34,12 @@ débruitage, volume égalisé, export en `.ogg` Opus. Sinon il découpe lui-mêm
    Si ce raccourci est déjà pris par une autre extension, Chrome ne l'attribue pas : la fenêtre de
    l'extension le signale, et le lien « En choisir un » ouvre `chrome://extensions/shortcuts`.
 2. L'extrait apparaît dans l'Atelier. Glisser sur la forme d'onde pour garder la bonne partie ;
-   **Espace** pour réécouter, vitesse 0,5× pour transcrire un passage rapide.
+   **Espace** pour réécouter. Les réglages sont rangés en onglets :
+   - **Lecture** : écoute de la sélection, vitesse d'écoute 0,5× / 0,75× (pour transcrire : le fichier
+     exporté garde toujours la vitesse naturelle), dupliquer pour une autre partie ;
+   - **Édition** : silences insérés au curseur, fondus d'entrée et de sortie, volume (dB) ;
+   - **Nettoyage** : débruitage, volume égalisé (ffmpeg) ;
+   - **Sortie** : écouter le résultat final, l'ouvrir dans le lecteur de Windows, ouvrir le son exporté.
 3. Écrire la transcription (palette ɛ ɔ ẹ ọ ɖ et tons), **Découper la transcription** : chaque mot
    est relié à son entrée du dictionnaire quand elle existe. Ajouter la traduction.
 4. **Exporter vers gunble** prépare `data/phrases/<id>.yaml` et `audio/phrases/<id>.ogg`. Le titre de

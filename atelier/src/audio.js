@@ -10,6 +10,9 @@ const Son = (() => {
   let finLecture = null;
   let auChangement = () => {};
   let glisse = null;
+  let curseur = 0;
+  let decor = { silences: [], fondu_entree: 0, fondu_sortie: 0 };
+  let surCurseur = () => {};
 
   const fmt = (s) => {
     if (s == null || isNaN(s)) return "–";
@@ -19,7 +22,8 @@ const Son = (() => {
   const duree = () => (tampon ? tampon.duration : 0);
   const finEffective = () => (selection.fin == null ? duree() : selection.fin);
 
-  function init(c, t, rappel) {
+  function init(c, t, rappel, rappelCurseur) {
+    surCurseur = rappelCurseur || (() => {});
     canvas = c;
     ctx = c.getContext("2d");
     zoneTemps = t;
@@ -42,6 +46,8 @@ const Son = (() => {
       contexte.close();
     }
     selection = { debut: edition?.debut || 0, fin: edition?.fin ?? null };
+    curseur = selection.debut;
+    surCurseur(curseur);
     calculerPics();
     dessiner();
   }
@@ -89,6 +95,26 @@ const Son = (() => {
     ctx.fillStyle = style.getPropertyValue("--onde-sel");
     ctx.fillRect(xa - 1, 0, 2, h);
     ctx.fillRect(xb - 1, 0, 2, h);
+    // fondus : rampes au début et à la fin de la sélection
+    ctx.fillStyle = "rgba(0,0,0,.18)";
+    const fe = tempsVersX(selection.debut + (decor.fondu_entree || 0)) - xa;
+    if (fe > 0) { ctx.beginPath(); ctx.moveTo(xa, 0); ctx.lineTo(xa + fe, 0); ctx.lineTo(xa, h); ctx.closePath(); ctx.fill(); }
+    const fs = xb - tempsVersX(finEffective() - (decor.fondu_sortie || 0));
+    if (fs > 0) { ctx.beginPath(); ctx.moveTo(xb, 0); ctx.lineTo(xb - fs, 0); ctx.lineTo(xb, h); ctx.closePath(); ctx.fill(); }
+    // silences insérés : trait pointillé + durée
+    ctx.font = "11px sans-serif";
+    for (const si of decor.silences || []) {
+      const x = tempsVersX(si.t);
+      ctx.strokeStyle = "#b26b00";
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#b26b00";
+      ctx.fillText(`+${si.duree}s`, x + 3, 11);
+    }
+    // curseur (là où l'on insère)
+    ctx.fillStyle = "#2c6fbb";
+    ctx.fillRect(tempsVersX(curseur) - 0.5, 0, 1, h);
     if (element && !element.paused) {
       ctx.fillStyle = "#c0392b";
       ctx.fillRect(tempsVersX(element.currentTime), 0, 2, h);
@@ -124,7 +150,9 @@ const Son = (() => {
   function relache(e) {
     if (!glisse) return;
     if (!glisse.bord && !glisse.bouge && element) {
-      element.currentTime = xVersTemps(glisse.depart);
+      curseur = Math.round(xVersTemps(glisse.depart) * 100) / 100;
+      element.currentTime = curseur;
+      surCurseur(curseur);
     } else {
       if (selection.fin != null && selection.fin >= duree() - 0.02) selection.fin = null;
       selection.debut = Math.max(0, Math.round(selection.debut * 100) / 100);
@@ -166,8 +194,9 @@ const Son = (() => {
     dessiner();
   }
 
-  // Rendu de la sélection en WAV 16 kHz mono (quand ffmpeg n'est pas là).
-  async function rendreWav() {
+  // Rendu WAV 16 kHz mono quand ffmpeg n'est pas là : découpe, silences, volume, fondus
+  // (le débruitage et l'égalisation demandent ffmpeg).
+  async function rendreWav(edition = {}) {
     const debut = selection.debut, fin = finEffective();
     const taux = 16000;
     const n = Math.max(1, Math.ceil((fin - debut) * taux));
@@ -176,18 +205,46 @@ const Son = (() => {
     src.buffer = tampon;
     src.connect(hors.destination);
     src.start(0, debut, fin - debut);
-    const rendu = (await hors.startRendering()).getChannelData(0);
-    const vue = new DataView(new ArrayBuffer(44 + n * 2));
+    let pcm = (await hors.startRendering()).getChannelData(0);
+
+    const silences = (edition.silences || [])
+      .map((x) => ({ i: Math.round((x.t - debut) * taux), n: Math.round(Math.min(10, x.duree) * taux) }))
+      .filter((x) => x.i > 0 && x.i < pcm.length && x.n > 0)
+      .sort((a, b) => a.i - b.i);
+    if (silences.length) {
+      const total = pcm.length + silences.reduce((s, x) => s + x.n, 0);
+      const sortie = new Float32Array(total);
+      let lu = 0, ecrit = 0;
+      for (const x of silences) {
+        sortie.set(pcm.subarray(lu, x.i), ecrit);
+        ecrit += x.i - lu + x.n;
+        lu = x.i;
+      }
+      sortie.set(pcm.subarray(lu), ecrit);
+      pcm = sortie;
+    }
+    const gain = Math.pow(10, (edition.gain_db || 0) / 20);
+    const fe = Math.round((edition.fondu_entree || 0) * taux), fs = Math.round((edition.fondu_sortie || 0) * taux);
+    const N = pcm.length;
+    const vue = new DataView(new ArrayBuffer(44 + N * 2));
     const ecrire = (pos, txt) => [...txt].forEach((c, i) => vue.setUint8(pos + i, c.charCodeAt(0)));
-    ecrire(0, "RIFF"); vue.setUint32(4, 36 + n * 2, true); ecrire(8, "WAVE");
+    ecrire(0, "RIFF"); vue.setUint32(4, 36 + N * 2, true); ecrire(8, "WAVE");
     ecrire(12, "fmt "); vue.setUint32(16, 16, true); vue.setUint16(20, 1, true); vue.setUint16(22, 1, true);
     vue.setUint32(24, taux, true); vue.setUint32(28, taux * 2, true); vue.setUint16(32, 2, true); vue.setUint16(34, 16, true);
-    ecrire(36, "data"); vue.setUint32(40, n * 2, true);
-    for (let i = 0; i < n; i++) {
-      const v = Math.max(-1, Math.min(1, rendu[i]));
+    ecrire(36, "data"); vue.setUint32(40, N * 2, true);
+    for (let i = 0; i < N; i++) {
+      let g = gain;
+      if (fe && i < fe) g *= i / fe;
+      if (fs && i > N - fs) g *= (N - i) / fs;
+      const v = Math.max(-1, Math.min(1, pcm[i] * g));
       vue.setInt16(44 + i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true);
     }
     return new Uint8Array(vue.buffer);
+  }
+
+  function definirDecor(d) {
+    decor = { silences: d.silences || [], fondu_entree: d.fondu_entree || 0, fondu_sortie: d.fondu_sortie || 0 };
+    dessiner();
   }
 
   function lireBlob(octets, type, vitesse) {
@@ -199,6 +256,8 @@ const Son = (() => {
     return a;
   }
 
-  return { init, charger, lireSelection, lireTout, arreter, toutGarder, rendreWav, lireBlob, fmt,
-    get selection() { return { ...selection }; } };
+  return { init, charger, lireSelection, lireTout, arreter, toutGarder, rendreWav, lireBlob, fmt, definirDecor,
+    get selection() { return { ...selection }; },
+    get curseur() { return curseur; },
+    get duree() { return duree(); } };
 })();
