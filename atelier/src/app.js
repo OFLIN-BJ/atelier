@@ -126,8 +126,10 @@ function afficherListe() {
       `<span class="titre">${echapper(titreExtrait(m))}</span>` +
       `<span class="infos"><span>${echapper(s.plateforme || "?")}</span><span>${date}</span>` +
       `<span>${m.duree_capture ? m.duree_capture + " s" : ""}</span>` +
+      (m.duplique_de ? `<span class="copie" title="Copie d'un autre extrait">⧉</span>` : "") +
       `<span class="badge ${m.statut}">${LIBELLES[m.statut] || m.statut}</span></span>`;
     li.onclick = () => ouvrir(m.id);
+    li.oncontextmenu = (e) => ouvrirMenu(e, m.id);
     ul.append(li);
   }
   if (!ul.children.length) ul.innerHTML = `<li class="discret">Rien ici pour l'instant.</li>`;
@@ -394,19 +396,45 @@ async function publier() {
   }
 }
 
-async function supprimer() {
-  if (!etat.courant) return;
+async function supprimer(id = etat.courant?.id) {
+  if (!id) return;
   if (!confirm("Supprimer cet extrait de l'Atelier ? (Ce qui est déjà publié sur gunble reste.)")) return;
   try {
-    await invoke("supprimer_extrait", { id: etat.courant.id });
-    Son.arreter();
-    etat.courant = null;
-    $("fiche").hidden = true;
-    $("vide").hidden = false;
+    await invoke("supprimer_extrait", { id });
+    if (etat.courant?.id === id) {
+      Son.arreter();
+      etat.courant = null;
+      $("fiche").hidden = true;
+      $("vide").hidden = false;
+    }
     await chargerListe();
   } catch (e) {
     toast("Suppression impossible : " + e, true);
   }
+}
+
+// Copie de l'enregistrement complet, pour en transcrire une autre partie.
+async function dupliquer(id = etat.courant?.id) {
+  if (!id) return;
+  await enregistrerMaintenant();
+  try {
+    const copie = await invoke("dupliquer_extrait", { id });
+    await chargerListe();
+    await ouvrir(copie.id);
+    toast("Copie créée : sélectionne une autre partie sur la forme d'onde.");
+  } catch (e) {
+    toast("Duplication impossible : " + e, true);
+  }
+}
+
+function ouvrirMenu(e, id) {
+  e.preventDefault();
+  const menu = $("menu");
+  menu.dataset.id = id;
+  menu.hidden = false;
+  const l = menu.offsetWidth, h = menu.offsetHeight;
+  menu.style.left = Math.min(e.clientX, innerWidth - l - 8) + "px";
+  menu.style.top = Math.min(e.clientY, innerHeight - h - 8) + "px";
 }
 
 // ------------------------------------------------------------------ réglages
@@ -463,12 +491,27 @@ function brancher() {
     $(c).addEventListener("change", modifie);
   }
   $("decouper").onclick = decouper;
+  $("dupliquer").onclick = () => dupliquer();
+  for (const b of $("menu").querySelectorAll("button")) {
+    b.onclick = () => {
+      const id = $("menu").dataset.id;
+      $("menu").hidden = true;
+      if (b.dataset.action === "dupliquer") dupliquer(id);
+      if (b.dataset.action === "supprimer") supprimer(id);
+    };
+  }
+  document.addEventListener("click", (e) => { if (!$("menu").contains(e.target)) $("menu").hidden = true; });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("menu").hidden = true; });
+  // Pas de menu « Retour / Actualiser » du navigateur, sauf dans les champs (copier-coller)
+  document.addEventListener("contextmenu", (e) => {
+    if (!["INPUT", "TEXTAREA"].includes(e.target.tagName)) e.preventDefault();
+  });
   try { $("maj-auto").checked = localStorage.getItem("maj-auto") !== "non"; } catch { $("maj-auto").checked = true; }
   $("maj-auto").onchange = () => { try { localStorage.setItem("maj-auto", $("maj-auto").checked ? "oui" : "non"); } catch {} };
   $("ouvrir-export").onclick = () =>
     invoke("ouvrir_export", { chemin: etat.courant?.export?.yaml ?? null }).catch((e) => toast("Impossible d'ouvrir : " + e, true));
   $("exporter").onclick = exporter;
-  $("supprimer").onclick = supprimer;
+  $("supprimer").onclick = () => supprimer();
   $("source-lien").onclick = () => etat.courant?.source?.url && invoke("ouvrir_lien", { url: etat.courant.source.url });
   $("bouton-publier").onclick = publier;
   $("bouton-reglages").onclick = ouvrirReglages;

@@ -23,6 +23,15 @@ pub struct Reglages {
     pub contributeur: String,
 }
 
+/// Identifiant d'extrait : date-heure + 6 caractères aléatoires (ex. 20261216-105553-f047ac).
+pub fn nouvel_id() -> String {
+    format!(
+        "{}-{}",
+        chrono::Local::now().format("%Y%m%d-%H%M%S"),
+        &uuid::Uuid::new_v4().simple().to_string()[..6]
+    )
+}
+
 pub fn dossier_extraits(app: &AppHandle) -> PathBuf {
     app.path()
         .app_data_dir()

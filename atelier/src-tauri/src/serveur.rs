@@ -126,11 +126,7 @@ fn recevoir(app: &AppHandle, req: &mut Request) -> Result<String, String> {
     }
 
     let maintenant = chrono::Local::now();
-    let id = format!(
-        "{}-{}",
-        maintenant.format("%Y%m%d-%H%M%S"),
-        &uuid::Uuid::new_v4().simple().to_string()[..6]
-    );
+    let id = stockage::nouvel_id();
     let dossier = stockage::dossier_extraits(app).join(&id);
     std::fs::create_dir_all(&dossier).map_err(|e| e.to_string())?;
     let fichier = format!("original.{}", extension_pour(&type_mime));

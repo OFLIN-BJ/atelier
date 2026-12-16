@@ -61,6 +61,7 @@
             </select>
           </label>
           <button id="tout-selectionner" class="secondaire">Tout garder</button>
+          <button id="dupliquer" class="secondaire" title="Copie de l'enregistrement complet, pour sélectionner et transcrire une autre partie">⧉ Dupliquer</button>
           <span class="espace"></span>
           <label><input type="checkbox" id="debruitage"> Débruitage</label>
           <label><input type="checkbox" id="volume"> Volume égalisé</label>
@@ -159,6 +160,11 @@
       </div>
     </form>
   </dialog>
+
+  <div id="menu" class="menu" hidden>
+    <button data-action="dupliquer">⧉ Dupliquer (pour une autre partie)</button>
+    <button data-action="supprimer" class="danger">Supprimer</button>
+  </div>
 
   <div id="toasts" class="toasts"></div>
   <script src="dictionnaire.js"></script>

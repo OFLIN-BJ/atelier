@@ -40,7 +40,7 @@ fn enregistrer_extrait(app: AppHandle, id: String, meta: Value) -> Result<Value,
     let dossier = stockage::dossier_extrait(&app, &id)?;
     let ancien = stockage::lire_meta(&dossier)?;
     let mut nouveau = meta;
-    for protege in ["id", "fichier", "type_mime", "recu_le", "source", "export", "publication"] {
+    for protege in ["id", "fichier", "type_mime", "recu_le", "source", "export", "publication", "duplique_de"] {
         nouveau[protege] = ancien[protege].clone();
     }
     if ancien["statut"] == "publie" || ancien["statut"] == "exporte" {
@@ -49,6 +49,38 @@ fn enregistrer_extrait(app: AppHandle, id: String, meta: Value) -> Result<Value,
     }
     stockage::ecrire_meta(&dossier, &nouveau)?;
     Ok(nouveau)
+}
+
+/// Copie un extrait (même son d'origine) pour en transcrire une autre partie.
+/// La copie repart de l'enregistrement complet, sans transcription ni export.
+#[tauri::command]
+fn dupliquer_extrait(app: AppHandle, id: String) -> Result<Value, String> {
+    let dossier = stockage::dossier_extrait(&app, &id)?;
+    let meta = stockage::lire_meta(&dossier)?;
+    let nouvel = stockage::nouvel_id();
+    let cible = stockage::dossier_extraits(&app).join(&nouvel);
+    fs::create_dir_all(&cible).map_err(|e| e.to_string())?;
+    let fichier = meta["fichier"].as_str().unwrap_or("original.webm").to_string();
+    fs::copy(dossier.join(&fichier), cible.join(&fichier)).map_err(|e| e.to_string())?;
+
+    let mut copie = meta.clone();
+    if let Some(o) = copie.as_object_mut() {
+        for retire in ["export", "publication"] {
+            o.remove(retire);
+        }
+    }
+    copie["id"] = json!(nouvel);
+    copie["recu_le"] = json!(chrono::Local::now().to_rfc3339());
+    copie["duplique_de"] = json!(id);
+    copie["statut"] = json!("brouillon");
+    for vide in ["goun", "fr", "fr_literal", "note"] {
+        copie[vide] = json!("");
+    }
+    copie["segmentation"] = json!([]);
+    copie["edition"]["debut"] = json!(0.0);
+    copie["edition"]["fin"] = Value::Null;
+    stockage::ecrire_meta(&cible, &copie)?;
+    Ok(copie)
 }
 
 #[tauri::command]
@@ -293,6 +325,7 @@ pub fn run() {
             audio_extrait,
             enregistrer_extrait,
             supprimer_extrait,
+            dupliquer_extrait,
             lire_reglages,
             ecrire_reglages,
             etat_ffmpeg,
