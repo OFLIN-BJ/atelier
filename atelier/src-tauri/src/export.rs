@@ -190,7 +190,7 @@ mod tests {
         let (y, a) = chemins("gun", &id, "ogg");
         assert_eq!(y, format!("data/phrases/{id}.yaml"));
         let texte = yaml(&m, &id, &a, "Jules").unwrap();
-        std::fs::write("/tmp/atelier-test.yaml", &texte).unwrap();
+        std::fs::write(std::env::temp_dir().join("atelier-test.yaml"), &texte).unwrap();
         assert!(texte.contains("goun: A ko yí akuɛ"));
         assert!(texte.contains("#t=12.3-15.8"));
         assert!(yaml(&json!({"goun": " "}), "ph-x", "a", "").is_err());
