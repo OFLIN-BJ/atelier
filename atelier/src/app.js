@@ -500,7 +500,11 @@ function brancher() {
       if (b.dataset.action === "supprimer") supprimer(id);
     };
   }
-  document.addEventListener("click", (e) => { if (!$("menu").contains(e.target)) $("menu").hidden = true; });
+  const fermerMenu = () => { $("menu").hidden = true; };
+  document.addEventListener("mousedown", (e) => { if (!$("menu").contains(e.target)) fermerMenu(); });
+  window.addEventListener("blur", fermerMenu);
+  window.addEventListener("resize", fermerMenu);
+  document.addEventListener("scroll", fermerMenu, true);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("menu").hidden = true; });
   // Pas de menu « Retour / Actualiser » du navigateur, sauf dans les champs (copier-coller)
   document.addEventListener("contextmenu", (e) => {
