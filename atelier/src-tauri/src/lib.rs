@@ -101,6 +101,12 @@ fn dictionnaire_local(app: AppHandle) -> Option<String> {
     fs::read_to_string(depot::dossier_copie(&app).join("dist").join("v1").join("dictionnaire.json")).ok()
 }
 
+/// Nom que portera le fichier exporté, pour l'afficher pendant qu'on écrit le titre.
+#[tauri::command]
+fn nom_export(meta: Value) -> String {
+    export::identifiant(&meta)
+}
+
 #[tauri::command]
 fn ouvrir_lien(url: String) -> Result<(), String> {
     outils::ouvrir_lien(&url)
@@ -180,10 +186,12 @@ async fn exporter_extrait(app: AppHandle, id: String, audio_wav: Option<Vec<u8>>
     }
     fs::write(&chemin_yaml, contenu).map_err(|e| e.to_string())?;
 
-    // Ancien export sous un autre nom (ex. passage de .wav à .ogg) : on le retire.
-    if let Some(ancien) = meta["export"]["audio"].as_str() {
-        if ancien != rel_audio {
-            let _ = fs::remove_file(depot.join(ancien));
+    // Ancien export sous un autre nom (titre changé, .wav → .ogg…) : on le retire de l'attente.
+    for (cle, nouveau) in [("audio", &rel_audio), ("yaml", &rel_yaml)] {
+        if let Some(ancien) = meta["export"][cle].as_str() {
+            if ancien != nouveau.as_str() {
+                let _ = fs::remove_file(depot.join(ancien));
+            }
         }
     }
     meta["statut"] = json!("exporte");
@@ -259,6 +267,7 @@ pub fn run() {
             synchroniser,
             dictionnaire_local,
             ouvrir_lien,
+            nom_export,
             apercu_traite,
             exporter_extrait,
             publier

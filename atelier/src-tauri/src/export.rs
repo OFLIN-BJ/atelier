@@ -27,15 +27,34 @@ pub fn nettoyer(s: &str) -> String {
     sortie.trim_matches('-').to_string()
 }
 
-/// ph-atelier-<plateforme>-<compte>-<fin de l'id de l'extrait>
+/// Nom du fichier exporté :
+/// - avec un titre :  ph-atelier-<titre>-<id de l'extrait>          (ex. ph-atelier-bilan-des-beninois-20261216-…)
+/// - sans titre :     ph-atelier-<plateforme>-<compte>-<id de l'extrait>
+/// L'id de l'extrait (date + 6 caractères aléatoires) garantit qu'aucun nom n'est pris deux fois.
 pub fn identifiant(meta: &Value) -> String {
-    let source = &meta["source"];
     let mut morceaux = vec!["ph".to_string(), "atelier".to_string()];
-    for champ in ["plateforme", "compte"] {
-        if let Some(v) = source[champ].as_str() {
-            let n = nettoyer(v);
-            if !n.is_empty() {
-                morceaux.push(n);
+    let titre = nettoyer(meta["titre"].as_str().unwrap_or(""));
+    if !titre.is_empty() {
+        // 40 caractères au plus, coupés entre deux mots
+        let mut court = String::new();
+        for mot in titre.split('-') {
+            if !court.is_empty() && court.len() + 1 + mot.len() > 40 {
+                break;
+            }
+            if !court.is_empty() {
+                court.push('-');
+            }
+            court.push_str(&mot[..mot.len().min(40)]);
+        }
+        morceaux.push(court);
+    } else {
+        let source = &meta["source"];
+        for champ in ["plateforme", "compte"] {
+            if let Some(v) = source[champ].as_str() {
+                let n = nettoyer(v);
+                if !n.is_empty() {
+                    morceaux.push(n);
+                }
             }
         }
     }
@@ -153,6 +172,9 @@ pub fn yaml(meta: &Value, id_phrase: &str, chemin_audio: &str, contributeur: &st
         })
         .collect();
     let mut entete = String::from("# Extrait capturé avec l'Atelier — à vérifier par des locuteurs.\n");
+    if let Some(t) = meta["titre"].as_str().map(str::trim).filter(|t| !t.is_empty()) {
+        entete.push_str(&format!("# Titre : {}\n", t.replace('\n', " ")));
+    }
     if let Some(compte) = source["compte"].as_str() {
         entete.push_str(&format!("# Voix : @{compte}  |  Plateforme : {}\n", source["plateforme"].as_str().unwrap_or("?")));
     }
@@ -181,6 +203,13 @@ mod tests {
         let id = identifiant(&exemple());
         assert_eq!(id, "ph-atelier-tiktok-ami-test-20261216-090858-8a860b");
         assert!(id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'));
+    }
+
+    #[test]
+    fn identifiant_avec_titre() {
+        let mut m = exemple();
+        m["titre"] = json!("Actions et perceptions : Les béninois jugent le bilan");
+        assert_eq!(identifiant(&m), "ph-atelier-actions-et-perceptions-les-beninois-20261216-090858-8a860b");
     }
 
     #[test]

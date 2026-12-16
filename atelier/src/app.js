@@ -33,6 +33,7 @@ function echapper(s) {
 
 function titreExtrait(m) {
   const s = m.source || {};
+  if (m.titre) return m.titre;
   if (m.goun) return m.goun;
   if (s.compte) return `@${s.compte}`;
   return s.titre || m.id;
@@ -144,9 +145,12 @@ async function ouvrir(id) {
   afficherListe();
 
   const s = m.source || {};
-  $("source-titre").textContent = s.compte ? `@${s.compte}` : s.titre || "Source inconnue";
+  $("titre").value = m.titre ?? "";
+  $("titre").placeholder = s.compte ? `@${s.compte}` : s.titre || "Titre de l'extrait (sert à nommer le fichier)";
   const temps = m.position_debut != null ? ` · vidéo ${Son.fmt(m.position_debut)} → ${Son.fmt(m.position_fin)}` : "";
   $("source-infos").textContent = ` ${s.plateforme || ""}${temps}`;
+  $("source-infos").title = s.titre || "";
+  majNomFichier();
   $("source-lien").hidden = !s.url;
 
   remplirFormulaire();
@@ -178,8 +182,16 @@ function afficherStatut() {
   $("exporter").title = exp ? `Déjà exporté : ${exp.yaml}` : "";
 }
 
+async function majNomFichier() {
+  if (!etat.courant) return;
+  try {
+    $("nom-fichier").textContent = (await invoke("nom_export", { meta: etat.courant })) + ".yaml";
+  } catch {}
+}
+
 function lireFormulaire() {
   const m = etat.courant;
+  m.titre = $("titre").value;
   for (const c of ["goun", "fr", "fr_literal", "note"]) m[c] = $(c).value;
   m.langue = $("langue").value;
   m.type = $("type").value;
@@ -415,6 +427,7 @@ function brancher() {
     }
   };
 
+  $("titre").addEventListener("input", () => { modifie(); majNomFichier(); });
   for (const c of ["goun", "fr", "fr_literal", "note", "langue", "type", "debruitage", "volume"]) {
     $(c).addEventListener("input", modifie);
     $(c).addEventListener("change", modifie);

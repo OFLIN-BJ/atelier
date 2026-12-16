@@ -1,6 +1,6 @@
 [package]
 name = "atelier"
-version = "0.2.0"
+version = "0.2.1"
 description = "Atelier — environnement d'édition linguistique de Gunble"
 authors = ["OFLIN-BJ"]
 edition = "2021"
