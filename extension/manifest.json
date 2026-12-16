@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Atelier — capture audio",
   "short_name": "Atelier",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Capture le son d'un onglet (jamais l'image) et l'envoie à l'Atelier, l'environnement d'édition linguistique de Gunble.",
   "icons": {
     "16": "icones/icone-16.png",

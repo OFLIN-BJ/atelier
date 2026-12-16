@@ -51,12 +51,39 @@ async function majPastilles() {
   $("ecouter-traite").disabled = !etat.ffmpeg.present;
   $("debruitage").disabled = $("volume").disabled = !etat.ffmpeg.present;
 
-  const d = await invoke("etat_depot");
-  const pd = $("pastille-depot");
-  pd.textContent = d.ok ? `gunble · ${d.branche || "?"}` : "dépôt gunble non réglé";
-  pd.className = "pastille " + (d.ok ? "ok" : "ko");
-  pd.title = d.ok ? d.chemin : d.erreur;
+  await majPastilleDepot();
   majBoutonPublier();
+}
+
+async function majPastilleDepot(texte) {
+  const d = await invoke("etat_depot");
+  const p = $("pastille-depot");
+  if (!d.git) {
+    p.textContent = "git manquant";
+    p.className = "pastille ko";
+    p.title = "Installe git (git-scm.com) pour synchroniser et publier.";
+  } else if (texte) {
+    p.textContent = texte;
+    p.className = "pastille";
+  } else {
+    p.textContent = d.pret ? `gunble · ${d.commit}` : "gunble · pas encore copié";
+    p.className = "pastille " + (d.pret ? "ok" : "ko");
+    p.title = "Copie de l'Atelier, remise sur le dernier main de GitHub. Cliquer pour synchroniser.";
+  }
+  return d;
+}
+
+// Récupère le dernier main de gunble (clone léger la première fois), puis recharge le dictionnaire.
+async function synchroniser() {
+  const d = await majPastilleDepot("gunble · synchronisation…");
+  if (!d.git) return;
+  try {
+    await invoke("synchroniser");
+    await chargerDictionnaire();
+  } catch (e) {
+    toast("Synchronisation impossible (hors ligne ?) : " + e, true);
+  }
+  await majPastilleDepot();
 }
 
 function majBoutonPublier() {
@@ -310,7 +337,7 @@ async function publier() {
   toast("Publication en cours…");
   try {
     const r = await invoke("publier");
-    toast(`Branche ${r.branche} poussée (${r.fichiers} fichiers). La page de PR s'ouvre : relis, puis fusionne sur GitHub.`);
+    toast(`Branche ${r.branche} poussée depuis le dernier main (${r.fichiers} fichiers). La page de PR s'ouvre : relis, puis fusionne sur GitHub.`);
     await chargerListe();
     if (etat.courant) {
       const m = etat.extraits.find((x) => x.id === etat.courant.id);
@@ -327,7 +354,7 @@ async function publier() {
 
 async function supprimer() {
   if (!etat.courant) return;
-  if (!confirm("Supprimer cet extrait de l'Atelier ? (Les fichiers déjà exportés dans gunble restent.)")) return;
+  if (!confirm("Supprimer cet extrait de l'Atelier ? (Ce qui est déjà publié sur gunble reste.)")) return;
   try {
     await invoke("supprimer_extrait", { id: etat.courant.id });
     Son.arreter();
@@ -344,7 +371,7 @@ async function supprimer() {
 
 async function ouvrirReglages() {
   const r = await invoke("lire_reglages");
-  $("r-depot").value = r.depot_gunble || "";
+  $("r-depot").value = r.depot_url || "";
   $("r-contributeur").value = r.contributeur || "";
   $("r-ffmpeg").value = r.ffmpeg || "";
   $("reglages").showModal();
@@ -354,12 +381,12 @@ async function enregistrerReglages(e) {
   e.preventDefault();
   try {
     await invoke("ecrire_reglages", {
-      reglages: { depot_gunble: $("r-depot").value.trim(), contributeur: $("r-contributeur").value.trim(), ffmpeg: $("r-ffmpeg").value.trim() },
+      reglages: { depot_url: $("r-depot").value.trim(), contributeur: $("r-contributeur").value.trim(), ffmpeg: $("r-ffmpeg").value.trim() },
     });
     $("reglages").close();
-    await majPastilles();
-    await chargerDictionnaire();
     toast("Réglages enregistrés.");
+    await majPastilles();
+    synchroniser();
   } catch (err) {
     toast("Réglages non enregistrés : " + err, true);
   }
@@ -398,10 +425,7 @@ function brancher() {
   $("source-lien").onclick = () => etat.courant?.source?.url && invoke("ouvrir_lien", { url: etat.courant.source.url });
   $("bouton-publier").onclick = publier;
   $("bouton-reglages").onclick = ouvrirReglages;
-  $("r-choisir").onclick = async () => {
-    const d = await invoke("choisir_dossier");
-    if (d) $("r-depot").value = d;
-  };
+  $("pastille-depot").onclick = synchroniser;
   $("r-enregistrer").onclick = enregistrerReglages;
   $("recherche").addEventListener("input", rechercher);
 
@@ -446,6 +470,7 @@ async function demarrer() {
     $("bandeau").hidden = false;
   });
   await Promise.all([chargerListe(), majPastilles(), chargerDictionnaire()]);
+  synchroniser(); // en arrière-plan : la fenêtre reste utilisable pendant ce temps
 }
 
 demarrer();

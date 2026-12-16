@@ -1,5 +1,6 @@
 //! Atelier — environnement d'édition linguistique de Gunble.
 
+mod depot;
 mod export;
 mod outils;
 mod serveur;
@@ -9,7 +10,6 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::PathBuf;
 use tauri::AppHandle;
-use tauri_plugin_dialog::DialogExt;
 
 // ------------------------------------------------------------------ extraits
 
@@ -75,40 +75,30 @@ fn etat_ffmpeg(app: AppHandle) -> Value {
     outils::etat_ffmpeg(&outils::chemin_ffmpeg(&r.ffmpeg))
 }
 
-#[tauri::command]
-async fn choisir_dossier(app: AppHandle) -> Option<String> {
-    app.dialog()
-        .file()
-        .set_title("Choisis ton clone du dépôt gunble")
-        .blocking_pick_folder()
-        .map(|p| p.to_string())
-}
-
-fn depot_gunble(app: &AppHandle) -> Result<PathBuf, String> {
-    let r = stockage::lire_reglages(app);
-    let d = PathBuf::from(r.depot_gunble.trim());
-    if r.depot_gunble.trim().is_empty() || !d.join("schema").join("phrase.schema.json").is_file() {
-        return Err("Indique ton clone du dépôt gunble dans les réglages (dossier qui contient schema/ et data/).".into());
-    }
-    Ok(d)
-}
-
+/// État de la copie de gunble gérée par l'Atelier (jamais ton propre clone).
 #[tauri::command]
 fn etat_depot(app: AppHandle) -> Value {
-    match depot_gunble(&app) {
-        Ok(d) => {
-            let branche = outils::git(&d, &["branch", "--show-current"]).unwrap_or_default();
-            json!({"ok": true, "chemin": d.to_string_lossy(), "branche": branche})
-        }
-        Err(e) => json!({"ok": false, "erreur": e}),
-    }
+    let copie = depot::dossier_copie(&app);
+    let git = depot::git_present();
+    let commit = if copie.join(".git").is_dir() {
+        outils::git(&copie, &["log", "-1", "--format=%h · %cd", "--date=format:%d/%m %H:%M"]).ok()
+    } else {
+        None
+    };
+    json!({"git": git, "pret": commit.is_some(), "commit": commit})
 }
 
-/// Le dictionnaire du clone local s'il existe (plus frais et disponible hors ligne).
+/// Récupère le dernier main de gunble dans la copie de l'Atelier (clone la première fois).
+#[tauri::command]
+async fn synchroniser(app: AppHandle) -> Result<String, String> {
+    let r = stockage::lire_reglages(&app);
+    depot::synchroniser(&app, &r.depot_url)
+}
+
+/// Le dictionnaire de la copie locale (à jour après synchronisation, disponible hors ligne).
 #[tauri::command]
 fn dictionnaire_local(app: AppHandle) -> Option<String> {
-    let d = depot_gunble(&app).ok()?;
-    fs::read_to_string(d.join("dist").join("v1").join("dictionnaire.json")).ok()
+    fs::read_to_string(depot::dossier_copie(&app).join("dist").join("v1").join("dictionnaire.json")).ok()
 }
 
 #[tauri::command]
@@ -152,11 +142,12 @@ async fn apercu_traite(app: AppHandle, id: String, meta: Value) -> Result<tauri:
 
 // ------------------------------------------------------------------ export, publication
 
-/// Écrit le YAML et le son dans le clone gunble.
+/// Écrit le YAML et le son dans la zone d'attente de l'Atelier (<données>/export),
+/// avec les mêmes chemins que dans le dépôt gunble.
 /// `audio_wav` : rendu fait par l'interface quand ffmpeg est absent.
 #[tauri::command]
 async fn exporter_extrait(app: AppHandle, id: String, audio_wav: Option<Vec<u8>>) -> Result<Value, String> {
-    let depot = depot_gunble(&app)?;
+    let depot = depot::dossier_export(&app);
     let r = stockage::lire_reglages(&app);
     let dossier = stockage::dossier_extrait(&app, &id)?;
     let mut meta = stockage::lire_meta(&dossier)?;
@@ -206,11 +197,12 @@ async fn exporter_extrait(app: AppHandle, id: String, audio_wav: Option<Vec<u8>>
     Ok(meta)
 }
 
-/// Branche → commit des fichiers exportés → push → ouvre la page de PR sur GitHub.
-/// La fusion se fait toujours à la main, sur GitHub, après relecture.
+/// Publie les extraits exportés : branche partie du dernier main de GitHub → commit → push,
+/// puis ouvre la page de PR. La fusion se fait toujours à la main, sur GitHub, après relecture.
 #[tauri::command]
 async fn publier(app: AppHandle) -> Result<Value, String> {
-    let depot = depot_gunble(&app)?;
+    let r = stockage::lire_reglages(&app);
+    let export = depot::dossier_export(&app);
     let extraits: Vec<(PathBuf, Value)> = fs::read_dir(stockage::dossier_extraits(&app))
         .map_err(|e| e.to_string())?
         .flatten()
@@ -221,7 +213,7 @@ async fn publier(app: AppHandle) -> Result<Value, String> {
     for (_, m) in &extraits {
         for cle in ["yaml", "audio"] {
             if let Some(f) = m["export"][cle].as_str() {
-                if depot.join(f).is_file() {
+                if export.join(f).is_file() {
                     fichiers.push(f.to_string());
                 }
             }
@@ -230,26 +222,9 @@ async fn publier(app: AppHandle) -> Result<Value, String> {
     if fichiers.is_empty() {
         return Err("Rien à publier : exporte d'abord des extraits.".into());
     }
-
-    let depart = outils::git(&depot, &["branch", "--show-current"])?;
-    let branche = format!("atelier/{}", chrono::Local::now().format("%Y%m%d-%H%M%S"));
-    outils::git(&depot, &["switch", "-c", &branche])?;
-    let resultat = (|| -> Result<(), String> {
-        let mut args = vec!["add", "--"];
-        args.extend(fichiers.iter().map(String::as_str));
-        outils::git(&depot, &args)?;
-        let message = format!("atelier : {} extrait(s) du {}", extraits.len(), chrono::Local::now().format("%Y-%m-%d"));
-        outils::git(&depot, &["commit", "-m", &message])?;
-        outils::git(&depot, &["push", "-u", "origin", &branche])?;
-        Ok(())
-    })();
-    let _ = outils::git(&depot, &["switch", &depart]);
-    resultat?;
-
-    let remote = outils::git(&depot, &["remote", "get-url", "origin"]).unwrap_or_default();
-    let url = outils::url_github(&remote)
-        .map(|base| format!("{base}/compare/{depart}...{branche}?expand=1"));
-    if let Some(u) = &url {
+    let message = format!("atelier : {} extrait(s) du {}", extraits.len(), chrono::Local::now().format("%Y-%m-%d"));
+    let (branche, page) = depot::publier(&app, &r.depot_url, &fichiers, &message, &r.contributeur)?;
+    if let Some(u) = &page {
         let _ = outils::ouvrir_lien(u);
     }
     for (dossier, mut m) in extraits {
@@ -257,14 +232,16 @@ async fn publier(app: AppHandle) -> Result<Value, String> {
         m["publication"] = json!({"branche": branche, "le": chrono::Local::now().to_rfc3339()});
         let _ = stockage::ecrire_meta(&dossier, &m);
     }
-    Ok(json!({"branche": branche, "url": url, "fichiers": fichiers.len()}))
+    for f in &fichiers {
+        let _ = fs::remove_file(export.join(f));
+    }
+    Ok(json!({"branche": branche, "url": page, "fichiers": fichiers.len()}))
 }
 
 // ------------------------------------------------------------------ démarrage
 
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             std::fs::create_dir_all(stockage::dossier_extraits(app.handle()))?;
             serveur::demarrer(app.handle().clone());
@@ -278,8 +255,8 @@ pub fn run() {
             lire_reglages,
             ecrire_reglages,
             etat_ffmpeg,
-            choisir_dossier,
             etat_depot,
+            synchroniser,
             dictionnaire_local,
             ouvrir_lien,
             apercu_traite,

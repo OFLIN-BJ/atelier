@@ -24,7 +24,19 @@ function afficher({ capture, enAttente }) {
 
 const message = (type) => chrome.runtime.sendMessage({ cible: "fond", type });
 
+// Le raccourci peut être déjà pris par une autre extension : Chrome ne l'attribue alors pas.
+async function afficherRaccourci() {
+  const commande = (await chrome.commands.getAll()).find((c) => c.name === "basculer-capture");
+  const touche = commande?.shortcut;
+  const zone = $("raccourci");
+  zone.innerHTML = touche
+    ? `Raccourci : <kbd>${touche.split("+").join("</kbd>+<kbd>")}</kbd> · <button class="lien" id="changer">changer</button>`
+    : `<span class="alerte">Aucun raccourci : il est déjà pris par une autre extension.</span> <button class="lien" id="changer">En choisir un</button>`;
+  $("changer").onclick = () => chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
+}
+
 async function init() {
+  afficherRaccourci();
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   $("onglet").textContent = tab?.title || "—";
   $("onglet").title = tab?.url || "";

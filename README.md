@@ -23,7 +23,7 @@ Navigateur                          Atelier (logiciel Windows, ~10 Mo)
    *Exécuter quand même* (le logiciel n'est pas encore signé).
 2. **L'extension** : décompresser `atelier-extension.zip`, ouvrir `chrome://extensions`, activer le
    *Mode développeur*, puis *Charger l'extension non empaquetée* et choisir le dossier.
-3. **Réglages** (⚙ dans l'Atelier) : choisir son clone local du dépôt `gunble` et son nom de contributeur.
+3. **Réglages** (⚙ dans l'Atelier) : son nom de contributeur. Il faut aussi **git** sur le PC.
 
 ffmpeg est facultatif. S'il est installé (`ffmpeg -version` répond), l'Atelier passe en **mode avancé** :
 débruitage, volume égalisé, export en `.ogg` Opus. Sinon il découpe lui-même et exporte en `.wav`.
@@ -31,13 +31,27 @@ débruitage, volume égalisé, export en `.ogg` Opus. Sinon il découpe lui-mêm
 ## Utiliser
 
 1. Lancer une vidéo, appuyer sur **Alt+Maj+R** (ou cliquer sur l'icône) au début du passage, puis à la fin.
+   Si ce raccourci est déjà pris par une autre extension, Chrome ne l'attribue pas : la fenêtre de
+   l'extension le signale, et le lien « En choisir un » ouvre `chrome://extensions/shortcuts`.
 2. L'extrait apparaît dans l'Atelier. Glisser sur la forme d'onde pour garder la bonne partie ;
    **Espace** pour réécouter, vitesse 0,5× pour transcrire un passage rapide.
 3. Écrire la transcription (palette ɛ ɔ ẹ ọ ɖ et tons), **Découper la transcription** : chaque mot
    est relié à son entrée du dictionnaire quand elle existe. Ajouter la traduction.
-4. **Exporter vers gunble** écrit `data/phrases/<id>.yaml` et `audio/phrases/<id>.ogg` dans le clone.
+4. **Exporter vers gunble** prépare `data/phrases/<id>.yaml` et `audio/phrases/<id>.ogg`.
 5. **Publier** pousse les fichiers exportés sur une branche `atelier/…` et ouvre la page de PR.
    La fusion se fait toujours à la main, après relecture : gunble est public.
+
+## Le dépôt gunble et les conflits
+
+L'Atelier **ne touche jamais à ton propre clone** de gunble. Il garde sa copie à lui, légère
+(dernier commit seulement, et seulement `dist/v1`, `schema`, `data/phrases`, `audio/phrases`),
+dans ses données. Au démarrage et avant chaque publication, cette copie est **remise exactement
+sur le dernier `main` de GitHub** : le dictionnaire est toujours frais, et chaque branche
+`atelier/…` part du `main` du moment. Les fichiers de l'Atelier ont des noms uniques
+(`ph-atelier-…`) : ils ne peuvent pas entrer en conflit avec le travail des autres.
+
+Seul cas à surveiller : réexporter un extrait dont la PR précédente n'est pas encore fusionnée.
+Ferme l'ancienne PR, ou fusionne-la avant.
 
 ## Sécurité
 

@@ -10,7 +10,7 @@
   <header class="barre">
     <strong class="logo">Atelier</strong>
     <span id="pastille-ffmpeg" class="pastille">ffmpeg…</span>
-    <span id="pastille-depot" class="pastille">dépôt…</span>
+    <span id="pastille-depot" class="pastille" title="Cliquer pour synchroniser" style="cursor:pointer">gunble…</span>
     <span id="pastille-dico" class="pastille">dictionnaire…</span>
     <span class="espace"></span>
     <button id="bouton-publier" class="secondaire" title="Pousse les extraits exportés sur une branche et ouvre la page de PR">Publier</button>
@@ -129,11 +129,10 @@
   <dialog id="reglages">
     <form method="dialog">
       <h3>Réglages</h3>
-      <label class="bloc">Clone du dépôt gunble
-        <span class="ligne">
-          <input id="r-depot" placeholder="C:\…\gunble">
-          <button type="button" id="r-choisir" class="secondaire">Choisir…</button>
-        </span>
+      <p class="discret">L'Atelier garde sa propre copie légère du dépôt gunble et la remet à jour tout seul :
+        il ne touche jamais à ton clone à toi.</p>
+      <label class="bloc"><span>Adresse du dépôt gunble <span class="discret">(vide = OFLIN-BJ/gunble)</span></span>
+        <input id="r-depot" placeholder="https://github.com/OFLIN-BJ/gunble.git">
       </label>
       <label class="bloc"><span>Contributeur <span class="discret">(inscrit dans les fichiers exportés)</span></span>
         <input id="r-contributeur">

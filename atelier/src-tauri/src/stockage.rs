@@ -12,9 +12,9 @@ use tauri::{AppHandle, Manager};
 
 #[derive(Serialize, Deserialize, Default, Clone)]
 pub struct Reglages {
-    /// Chemin du clone local du dépôt gunble
+    /// Adresse du dépôt gunble ; vide = https://github.com/OFLIN-BJ/gunble.git
     #[serde(default)]
-    pub depot_gunble: String,
+    pub depot_url: String,
     /// Chemin de ffmpeg ; vide = chercher dans le PATH
     #[serde(default)]
     pub ffmpeg: String,
