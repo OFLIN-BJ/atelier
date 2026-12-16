@@ -3,7 +3,6 @@ name: Fabrication Windows
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -57,9 +56,27 @@ jobs:
           name: atelier-windows
           path: sortie/*
 
+      # Chaque version de main est publiée dans « Releases » sous le numéro de tauri.conf.json
+      # (on change ce numéro pour créer une nouvelle version ; sinon la version existante est mise à jour).
+      - name: Lire le numéro de version
+        id: version
+        if: github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $v = (Get-Content atelier/src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          "numero=$v" >> $env:GITHUB_OUTPUT
+
       - name: Publier la version
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.version.outputs.numero }}
+          name: Atelier ${{ steps.version.outputs.numero }}
+          target_commitish: ${{ github.sha }}
           files: sortie/*
-          generate_release_notes: true
+          overwrite_files: true
+          make_latest: true
+          body: |
+            - **Atelier_…_x64-setup.exe** : installeur (recommandé)
+            - **Atelier-portable.exe** : sans installation
+            - **atelier-extension.zip** : extension Chrome (chrome://extensions → Mode développeur → Charger l'extension non empaquetée)
