@@ -311,10 +311,36 @@ async fn publier(app: AppHandle) -> Result<Value, String> {
     Ok(json!({"branche": branche, "url": page, "fichiers": fichiers.len()}))
 }
 
+// ------------------------------------------------------------------ mises à jour
+
+/// Cherche une nouvelle version sur GitHub (Releases, fichier latest.json signé).
+#[tauri::command]
+async fn verifier_maj(app: AppHandle) -> Result<Option<Value>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let maj = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    Ok(maj.map(|u| json!({"version": u.version, "actuelle": u.current_version, "notes": u.body})))
+}
+
+/// Télécharge, vérifie la signature, installe, puis relance l'Atelier.
+#[tauri::command]
+async fn installer_maj(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let maj = app
+        .updater()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("Aucune mise à jour disponible.")?;
+    maj.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+    app.restart();
+}
+
 // ------------------------------------------------------------------ démarrage
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             std::fs::create_dir_all(stockage::dossier_extraits(app.handle()))?;
             serveur::demarrer(app.handle().clone());
@@ -333,6 +359,8 @@ pub fn run() {
             synchroniser,
             dictionnaire_local,
             ouvrir_lien,
+            verifier_maj,
+            installer_maj,
             nom_export,
             apercu_yaml,
             ouvrir_export,

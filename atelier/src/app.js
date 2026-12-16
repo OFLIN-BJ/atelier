@@ -546,6 +546,32 @@ function brancher() {
   });
 }
 
+// Nouvelle version publiée sur GitHub ? (vérifiée au démarrage, signature contrôlée à l'installation)
+async function verifierMaj() {
+  try {
+    const maj = await invoke("verifier_maj");
+    if (!maj) return;
+    const b = $("bouton-maj");
+    b.textContent = `Mettre à jour (${maj.version})`;
+    b.title = `Version actuelle : ${maj.actuelle}`;
+    b.hidden = false;
+    b.onclick = async () => {
+      await enregistrerMaintenant();
+      b.disabled = true;
+      b.textContent = "Téléchargement…";
+      try {
+        await invoke("installer_maj"); // l'Atelier se relance tout seul
+      } catch (e) {
+        toast("Mise à jour impossible : " + e, true);
+        b.disabled = false;
+        b.textContent = `Mettre à jour (${maj.version})`;
+      }
+    };
+  } catch {
+    // hors ligne : on réessaiera au prochain démarrage
+  }
+}
+
 async function demarrer() {
   brancher();
   await listen("extrait-recu", async (ev) => {
@@ -561,6 +587,7 @@ async function demarrer() {
   });
   await Promise.all([chargerListe(), majPastilles(), chargerDictionnaire()]);
   synchroniser(); // en arrière-plan : la fenêtre reste utilisable pendant ce temps
+  verifierMaj();
 }
 
 demarrer();

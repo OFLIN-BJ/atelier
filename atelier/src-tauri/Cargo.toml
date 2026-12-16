@@ -1,6 +1,6 @@
 [package]
 name = "atelier"
-version = "0.2.3"
+version = "0.2.4"
 description = "Atelier — environnement d'édition linguistique de Gunble"
 authors = ["OFLIN-BJ"]
 edition = "2021"
@@ -18,6 +18,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml = "0.9"
 tiny_http = "0.12"
+tauri-plugin-updater = "2"
 base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
 chrono = "0.4"
