@@ -37,7 +37,11 @@ débruitage, volume égalisé, export en `.ogg` Opus. Sinon il découpe lui-mêm
    **Espace** pour réécouter, vitesse 0,5× pour transcrire un passage rapide.
 3. Écrire la transcription (palette ɛ ɔ ẹ ọ ɖ et tons), **Découper la transcription** : chaque mot
    est relié à son entrée du dictionnaire quand elle existe. Ajouter la traduction.
-4. **Exporter vers gunble** prépare `data/phrases/<id>.yaml` et `audio/phrases/<id>.ogg`.
+4. **Exporter vers gunble** prépare `data/phrases/<id>.yaml` et `audio/phrases/<id>.ogg`. Le titre de
+   l'extrait (en haut, modifiable) donne son nom au fichier. Sous la fiche, l'aperçu montre en direct
+   le YAML qui sera exporté ; « Ouvrir dans l'explorateur » montre le vrai fichier. Avec la mise à jour
+   automatique cochée, toute correction d'un extrait déjà exporté réécrit le fichier aussitôt
+   (le son n'est réencodé que si la découpe ou les filtres changent).
 5. **Publier** pousse les fichiers exportés sur une branche `atelier/…` et ouvre la page de PR.
    La fusion se fait toujours à la main, après relecture : gunble est public.
 

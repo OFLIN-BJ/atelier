@@ -101,6 +101,29 @@ fn dictionnaire_local(app: AppHandle) -> Option<String> {
     fs::read_to_string(depot::dossier_copie(&app).join("dist").join("v1").join("dictionnaire.json")).ok()
 }
 
+/// Le YAML tel qu'il sera exporté, calculé à partir de la fiche en cours (aperçu en direct).
+#[tauri::command]
+fn apercu_yaml(app: AppHandle, meta: Value) -> Result<String, String> {
+    let r = stockage::lire_reglages(&app);
+    let id_phrase = export::identifiant(&meta);
+    let langue = meta["langue"].as_str().unwrap_or("gun").to_string();
+    let ext = if outils::etat_ffmpeg(&outils::chemin_ffmpeg(&r.ffmpeg))["opus"].as_bool().unwrap_or(false) { "ogg" } else { "wav" };
+    let (_, rel_audio) = export::chemins(&langue, &id_phrase, ext);
+    export::yaml(&meta, &id_phrase, &rel_audio, &r.contributeur)
+}
+
+/// Ouvre l'explorateur sur le fichier exporté (ou sur le dossier d'export).
+#[tauri::command]
+fn ouvrir_export(app: AppHandle, chemin: Option<String>) -> Result<(), String> {
+    let base = depot::dossier_export(&app);
+    fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+    let cible = chemin
+        .filter(|c| !c.contains(".."))
+        .map(|c| base.join(c))
+        .filter(|p| p.is_file());
+    outils::montrer_dans_explorateur(&base, cible.as_deref())
+}
+
 /// Nom que portera le fichier exporté, pour l'afficher pendant qu'on écrit le titre.
 #[tauri::command]
 fn nom_export(meta: Value) -> String {
@@ -176,7 +199,16 @@ async fn exporter_extrait(app: AppHandle, id: String, audio_wav: Option<Vec<u8>>
         }
     }
 
-    if avec_ffmpeg {
+    // Le son n'est refait que si la découpe ou les filtres ont changé : une simple
+    // correction du texte ne réencode rien (c'est ce qui rend la mise à jour auto légère).
+    let meme_son = meta["export"]["edition"] == meta["edition"]
+        && meta["export"]["audio"].as_str().map(|a| a.ends_with(ext)).unwrap_or(false);
+    let ancien_son = meta["export"]["audio"].as_str().map(|a| depot.join(a));
+    if meme_son && chemin_audio.is_file() {
+        // déjà à jour
+    } else if meme_son && ancien_son.as_ref().map(|a| a.is_file()).unwrap_or(false) {
+        fs::rename(ancien_son.unwrap(), &chemin_audio).map_err(|e| e.to_string())?;
+    } else if avec_ffmpeg {
         let original = stockage::fichier_original(&dossier, &meta);
         let (debut, fin) = bornes(&meta);
         outils::ffmpeg_rendu(&ffmpeg, &original, &chemin_audio, debut, fin, &filtres(&meta))?;
@@ -199,6 +231,7 @@ async fn exporter_extrait(app: AppHandle, id: String, audio_wav: Option<Vec<u8>>
         "id_phrase": id_phrase,
         "yaml": rel_yaml,
         "audio": rel_audio,
+        "edition": meta["edition"].clone(),
         "le": chrono::Local::now().to_rfc3339()
     });
     stockage::ecrire_meta(&dossier, &meta)?;
@@ -268,6 +301,8 @@ pub fn run() {
             dictionnaire_local,
             ouvrir_lien,
             nom_export,
+            apercu_yaml,
+            ouvrir_export,
             apercu_traite,
             exporter_extrait,
             publier

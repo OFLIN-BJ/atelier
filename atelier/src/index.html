@@ -117,6 +117,17 @@
             <span class="espace"></span>
             <button id="supprimer" class="danger">Supprimer l'extrait</button>
           </div>
+
+          <details id="bloc-yaml" class="bloc-yaml" open>
+            <summary>Fichier YAML <span class="discret">(aperçu en direct de ce qui sera exporté)</span></summary>
+            <div class="ligne yaml-actions">
+              <label title="Quand l'extrait a déjà été exporté, chaque modification réécrit le fichier tout de suite.">
+                <input type="checkbox" id="maj-auto"> Mettre à jour le fichier exporté automatiquement</label>
+              <span class="espace"></span>
+              <button id="ouvrir-export" class="secondaire">Ouvrir dans l'explorateur</button>
+            </div>
+            <pre id="yaml-apercu" class="yaml"></pre>
+          </details>
         </div>
       </section>
     </main>

@@ -96,3 +96,10 @@ dialog .ligne input { flex: 1; }
 .titre-bloc { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
 input.titre { font-size: 16px; font-weight: 600; flex: 1 1 100%; }
 #nom-fichier { font-size: 12px; }
+.bloc-yaml { margin-top: 8px; border-top: 1px solid var(--bord); padding-top: 10px; }
+.bloc-yaml summary { cursor: pointer; font-weight: 600; }
+.yaml-actions { margin: 8px 0; }
+.yaml-actions input { width: auto; }
+pre.yaml { background: var(--panneau); border: 1px solid var(--bord); border-radius: 8px; padding: 10px 12px;
+  font: 12.5px/1.5 Consolas, "Cascadia Mono", monospace; white-space: pre-wrap; margin: 0; max-height: 420px; overflow: auto; }
+pre.yaml.vide { color: var(--discret); font-family: inherit; }

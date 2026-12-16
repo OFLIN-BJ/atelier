@@ -154,6 +154,7 @@ async function ouvrir(id) {
   $("source-lien").hidden = !s.url;
 
   remplirFormulaire();
+  majApercuYaml();
   try {
     const octets = await invoke("audio_extrait", { id });
     await Son.charger(octets, m.type_mime, m.edition);
@@ -180,6 +181,20 @@ function afficherStatut() {
   const exp = etat.courant.export;
   $("exporter").textContent = exp ? "Réexporter vers gunble" : "Exporter vers gunble";
   $("exporter").title = exp ? `Déjà exporté : ${exp.yaml}` : "";
+}
+
+async function majApercuYaml() {
+  if (!etat.courant) return;
+  const pre = $("yaml-apercu");
+  try {
+    pre.textContent = await invoke("apercu_yaml", { meta: etat.courant });
+    pre.classList.remove("vide");
+  } catch (e) {
+    pre.textContent = `Pas encore de fichier : ${e}.`;
+    pre.classList.add("vide");
+  }
+  const exp = etat.courant.export;
+  $("ouvrir-export").title = exp ? `Ouvre ${exp.yaml}` : "Ouvre le dossier des exports";
 }
 
 async function majNomFichier() {
@@ -222,6 +237,11 @@ async function enregistrerMaintenant() {
     $("enregistre").textContent = "enregistré ✓";
     afficherListe();
     majBoutonPublier();
+    majApercuYaml();
+    // Déjà exporté et modifié depuis : on réécrit le fichier tout de suite
+    if ($("maj-auto").checked && etat.courant?.id === m.id && m.export && m.statut === "modifie" && (m.goun || "").trim()) {
+      exporterFichier(true);
+    }
   } catch (e) {
     $("enregistre").textContent = "";
     toast("Enregistrement impossible : " + e, true);
@@ -324,21 +344,31 @@ async function exporter() {
   $("enregistre").textContent = "…";
   await enregistrerMaintenant();
   if (!etat.courant.goun.trim()) return toast("Écris d'abord la transcription.", true);
+  await exporterFichier(false);
+}
+
+// silencieux = mise à jour auto : pas de message si tout va bien
+async function exporterFichier(silencieux) {
+  if (etat.exportEnCours) return;
+  etat.exportEnCours = true;
   $("exporter").disabled = true;
   try {
     let audioWav = null;
     if (!etat.ffmpeg.opus) audioWav = Array.from(await Son.rendreWav());
     const m = await invoke("exporter_extrait", { id: etat.courant.id, audioWav });
-    Object.assign(etat.courant, { statut: m.statut, export: m.export });
+    if (etat.courant?.id === m.id) Object.assign(etat.courant, { statut: m.statut, export: m.export });
     const i = etat.extraits.findIndex((x) => x.id === m.id);
     if (i >= 0) etat.extraits[i] = m;
     afficherStatut();
     afficherListe();
     majBoutonPublier();
-    toast(`Exporté : ${m.export.yaml}`);
+    majApercuYaml();
+    if (silencieux) $("enregistre").textContent = "enregistré ✓ · fichier mis à jour";
+    else toast(`Exporté : ${m.export.yaml}`);
   } catch (e) {
     toast("Export impossible : " + e, true);
   } finally {
+    etat.exportEnCours = false;
     $("exporter").disabled = false;
   }
 }
@@ -433,6 +463,10 @@ function brancher() {
     $(c).addEventListener("change", modifie);
   }
   $("decouper").onclick = decouper;
+  try { $("maj-auto").checked = localStorage.getItem("maj-auto") !== "non"; } catch { $("maj-auto").checked = true; }
+  $("maj-auto").onchange = () => { try { localStorage.setItem("maj-auto", $("maj-auto").checked ? "oui" : "non"); } catch {} };
+  $("ouvrir-export").onclick = () =>
+    invoke("ouvrir_export", { chemin: etat.courant?.export?.yaml ?? null }).catch((e) => toast("Impossible d'ouvrir : " + e, true));
   $("exporter").onclick = exporter;
   $("supprimer").onclick = supprimer;
   $("source-lien").onclick = () => etat.courant?.source?.url && invoke("ouvrir_lien", { url: etat.courant.source.url });

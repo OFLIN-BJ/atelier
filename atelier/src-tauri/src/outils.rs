@@ -119,3 +119,23 @@ pub fn url_github(remote: &str) -> Option<String> {
     }
     None
 }
+
+/// Ouvre l'explorateur de fichiers, en sélectionnant `fichier` s'il est donné.
+pub fn montrer_dans_explorateur(dossier: &Path, fichier: Option<&Path>) -> Result<(), String> {
+    #[cfg(windows)]
+    let r = match fichier {
+        Some(f) => commande("explorer").arg(format!("/select,{}", f.display())).spawn(),
+        None => commande("explorer").arg(dossier).spawn(),
+    };
+    #[cfg(target_os = "macos")]
+    let r = match fichier {
+        Some(f) => commande("open").arg("-R").arg(f).spawn(),
+        None => commande("open").arg(dossier).spawn(),
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let r = {
+        let _ = fichier;
+        commande("xdg-open").arg(dossier).spawn()
+    };
+    r.map(|_| ()).map_err(|e| e.to_string())
+}
