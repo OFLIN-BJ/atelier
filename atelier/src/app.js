@@ -1,0 +1,451 @@
+// app.js — l'interface de l'Atelier.
+"use strict";
+
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const $ = (id) => document.getElementById(id);
+
+const etat = {
+  extraits: [],
+  courant: null,       // fiche (meta.json) de l'extrait ouvert
+  filtre: "tous",
+  ffmpeg: { present: false, opus: false },
+  minuterie: null,
+};
+
+const LIBELLES = { brouillon: "brouillon", exporte: "exporté", publie: "publié", modifie: "modifié" };
+const CARACTERES = ["ɛ", "ɔ", "ẹ", "ọ", "ɖ", "ŋ", "ɣ", "ʋ", "́", "̀", "̂", "̌", "̃"];
+const NOMS_TONS = { "́": "ton haut ´", "̀": "ton bas `", "̂": "ton descendant ^", "̌": "ton montant ˇ", "̃": "nasale ~" };
+
+// ------------------------------------------------------------------ petits outils
+
+function toast(texte, erreur = false) {
+  const t = document.createElement("div");
+  t.className = "toast" + (erreur ? " erreur" : "");
+  t.textContent = texte;
+  $("toasts").append(t);
+  setTimeout(() => t.remove(), erreur ? 8000 : 4000);
+}
+
+function echapper(s) {
+  return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+function titreExtrait(m) {
+  const s = m.source || {};
+  if (m.goun) return m.goun;
+  if (s.compte) return `@${s.compte}`;
+  return s.titre || m.id;
+}
+
+// ------------------------------------------------------------------ barre du haut
+
+async function majPastilles() {
+  etat.ffmpeg = await invoke("etat_ffmpeg");
+  const pf = $("pastille-ffmpeg");
+  pf.textContent = etat.ffmpeg.present ? `ffmpeg ${etat.ffmpeg.version} · mode avancé` : "sans ffmpeg · mode simple";
+  pf.className = "pastille " + (etat.ffmpeg.present ? "ok" : "ko");
+  pf.title = etat.ffmpeg.present
+    ? "Découpe, débruitage et volume faits par ffmpeg, export en .ogg"
+    : "Découpe dans la fenêtre, export en .wav. Installe ffmpeg pour le débruitage et l'.ogg.";
+  $("ecouter-traite").disabled = !etat.ffmpeg.present;
+  $("debruitage").disabled = $("volume").disabled = !etat.ffmpeg.present;
+
+  const d = await invoke("etat_depot");
+  const pd = $("pastille-depot");
+  pd.textContent = d.ok ? `gunble · ${d.branche || "?"}` : "dépôt gunble non réglé";
+  pd.className = "pastille " + (d.ok ? "ok" : "ko");
+  pd.title = d.ok ? d.chemin : d.erreur;
+  majBoutonPublier();
+}
+
+function majBoutonPublier() {
+  const n = etat.extraits.filter((m) => m.statut === "exporte").length;
+  $("bouton-publier").textContent = n ? `Publier (${n})` : "Publier";
+  $("bouton-publier").disabled = !n;
+}
+
+async function chargerDictionnaire() {
+  const res = await Dictionnaire.charger(invoke);
+  const p = $("pastille-dico");
+  p.textContent = res.n ? `dictionnaire · ${res.n} mots` : "dictionnaire indisponible";
+  p.className = "pastille " + (res.n ? "ok" : "ko");
+  p.title = res.source ? `Source : ${res.source}` : "Ni dépôt local, ni connexion";
+}
+
+// ------------------------------------------------------------------ liste des extraits
+
+async function chargerListe() {
+  etat.extraits = await invoke("lister_extraits");
+  afficherListe();
+  majBoutonPublier();
+}
+
+function afficherListe() {
+  const ul = $("liste-extraits");
+  const garder = (m) =>
+    etat.filtre === "tous" ||
+    (etat.filtre === "a-faire" && (m.statut === "brouillon" || m.statut === "modifie")) ||
+    (etat.filtre === "exportes" && (m.statut === "exporte" || m.statut === "publie"));
+  ul.innerHTML = "";
+  for (const m of etat.extraits.filter(garder)) {
+    const li = document.createElement("li");
+    li.dataset.id = m.id;
+    if (etat.courant?.id === m.id) li.classList.add("actif");
+    const s = m.source || {};
+    const date = new Date(m.recu_le).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+    li.innerHTML =
+      `<span class="titre">${echapper(titreExtrait(m))}</span>` +
+      `<span class="infos"><span>${echapper(s.plateforme || "?")}</span><span>${date}</span>` +
+      `<span>${m.duree_capture ? m.duree_capture + " s" : ""}</span>` +
+      `<span class="badge ${m.statut}">${LIBELLES[m.statut] || m.statut}</span></span>`;
+    li.onclick = () => ouvrir(m.id);
+    ul.append(li);
+  }
+  if (!ul.children.length) ul.innerHTML = `<li class="discret">Rien ici pour l'instant.</li>`;
+}
+
+// ------------------------------------------------------------------ fiche d'un extrait
+
+async function ouvrir(id) {
+  await enregistrerMaintenant();
+  const m = etat.extraits.find((x) => x.id === id);
+  if (!m) return;
+  etat.courant = structuredClone(m);
+  $("vide").hidden = true;
+  $("fiche").hidden = false;
+  afficherListe();
+
+  const s = m.source || {};
+  $("source-titre").textContent = s.compte ? `@${s.compte}` : s.titre || "Source inconnue";
+  const temps = m.position_debut != null ? ` · vidéo ${Son.fmt(m.position_debut)} → ${Son.fmt(m.position_fin)}` : "";
+  $("source-infos").textContent = ` ${s.plateforme || ""}${temps}`;
+  $("source-lien").hidden = !s.url;
+
+  remplirFormulaire();
+  try {
+    const octets = await invoke("audio_extrait", { id });
+    await Son.charger(octets, m.type_mime, m.edition);
+  } catch (e) {
+    toast("Impossible de lire ce son : " + e, true);
+  }
+}
+
+function remplirFormulaire() {
+  const m = etat.courant;
+  for (const c of ["goun", "fr", "fr_literal", "note"]) $(c).value = m[c] || "";
+  $("langue").value = m.langue || "gun";
+  $("type").value = m.type || "phrase";
+  $("debruitage").checked = !!m.edition?.debruitage;
+  $("volume").checked = !!m.edition?.volume;
+  afficherStatut();
+  afficherMots();
+}
+
+function afficherStatut() {
+  const st = etat.courant.statut;
+  $("statut").textContent = LIBELLES[st] || st;
+  $("statut").className = "statut " + st;
+  const exp = etat.courant.export;
+  $("exporter").textContent = exp ? "Réexporter vers gunble" : "Exporter vers gunble";
+  $("exporter").title = exp ? `Déjà exporté : ${exp.yaml}` : "";
+}
+
+function lireFormulaire() {
+  const m = etat.courant;
+  for (const c of ["goun", "fr", "fr_literal", "note"]) m[c] = $(c).value;
+  m.langue = $("langue").value;
+  m.type = $("type").value;
+  m.edition = { ...m.edition, debruitage: $("debruitage").checked, volume: $("volume").checked };
+}
+
+// Enregistrement automatique, un instant après la dernière modification.
+function modifie() {
+  if (!etat.courant) return;
+  lireFormulaire();
+  $("enregistre").textContent = "…";
+  clearTimeout(etat.minuterie);
+  etat.minuterie = setTimeout(enregistrerMaintenant, 700);
+}
+
+async function enregistrerMaintenant() {
+  clearTimeout(etat.minuterie);
+  etat.minuterie = null;
+  if (!etat.courant || $("enregistre").textContent !== "…") return;
+  try {
+    const m = await invoke("enregistrer_extrait", { id: etat.courant.id, meta: etat.courant });
+    const i = etat.extraits.findIndex((x) => x.id === m.id);
+    if (i >= 0) etat.extraits[i] = m;
+    if (etat.courant?.id === m.id) {
+      etat.courant.statut = m.statut;
+      afficherStatut();
+    }
+    $("enregistre").textContent = "enregistré ✓";
+    afficherListe();
+    majBoutonPublier();
+  } catch (e) {
+    $("enregistre").textContent = "";
+    toast("Enregistrement impossible : " + e, true);
+  }
+}
+
+// ------------------------------------------------------------------ mots et dictionnaire
+
+function decouper() {
+  const formes = $("goun").value.split(/[\s,.;:!?«»"“”()…]+/).filter(Boolean);
+  const anciens = etat.courant.segmentation || [];
+  etat.courant.segmentation = formes.map((form, i) => {
+    const ancien = anciens[i]?.form === form ? anciens[i] : null;
+    if (ancien) return ancien;
+    const trouve = Dictionnaire.pourForme(form);
+    return trouve.length === 1
+      ? { form, entry: trouve[0].id, gloss_fr: (trouve[0].sens?.[0]?.fr || "").split(/[;,(]/)[0].trim() }
+      : { form, entry: "", gloss_fr: "" };
+  });
+  afficherMots();
+  modifie();
+}
+
+function afficherMots() {
+  const tb = $("mots");
+  tb.innerHTML = "";
+  (etat.courant.segmentation || []).forEach((seg, i) => {
+    const tr = document.createElement("tr");
+    const candidats = Dictionnaire.pourForme(seg.form);
+    const options = [`<option value="">— aucune —</option>`]
+      .concat(candidats.map((e) => `<option value="${echapper(e.id)}">${echapper(e.mot)} · ${echapper(Dictionnaire.sensFr(e).slice(0, 60))}</option>`));
+    if (seg.entry && !candidats.some((e) => e.id === seg.entry)) {
+      options.push(`<option value="${echapper(seg.entry)}">${echapper(seg.entry)}</option>`);
+    }
+    tr.innerHTML =
+      `<td><input data-champ="form" value="${echapper(seg.form)}"></td>` +
+      `<td><select data-champ="entry" style="width:100%">${options.join("")}</select></td>` +
+      `<td><input data-champ="gloss_fr" value="${echapper(seg.gloss_fr || "")}" placeholder="sens ici"></td>` +
+      `<td><button title="Retirer">×</button></td>`;
+    tr.querySelector("select").value = seg.entry || "";
+    tr.querySelectorAll("[data-champ]").forEach((el) => {
+      el.oninput = el.onchange = () => {
+        seg[el.dataset.champ] = el.value;
+        if (el.dataset.champ === "entry" && el.value && !seg.gloss_fr) {
+          const e = candidats.find((x) => x.id === el.value);
+          seg.gloss_fr = (e?.sens?.[0]?.fr || "").split(/[;,(]/)[0].trim();
+          tr.querySelector('[data-champ="gloss_fr"]').value = seg.gloss_fr;
+        }
+        modifie();
+      };
+    });
+    tr.querySelector("button").onclick = () => {
+      etat.courant.segmentation.splice(i, 1);
+      afficherMots();
+      modifie();
+    };
+    tb.append(tr);
+  });
+}
+
+function rechercher() {
+  const ul = $("resultats");
+  const q = $("recherche").value;
+  ul.innerHTML = "";
+  if (!q.trim()) return;
+  const res = Dictionnaire.chercher(q);
+  if (!res.length) {
+    ul.innerHTML = `<li class="discret">Aucun mot trouvé. S'il manque, c'est peut-être une entrée à ajouter au dictionnaire.</li>`;
+    return;
+  }
+  for (const e of res) {
+    const li = document.createElement("li");
+    const exemple = e.sens?.flatMap((s) => s.exemples || [])[0];
+    li.innerHTML =
+      `<button title="Ajouter à la transcription">+</button>` +
+      `<span class="mot">${echapper(e.mot)}</span><span class="cat">${echapper(e.categorie || "")}</span>` +
+      `<div class="sens">${echapper(Dictionnaire.sensFr(e))}</div>` +
+      (exemple ? `<div class="exemple">${echapper(exemple.gun)}</div>` : "");
+    li.querySelector("button").onclick = () => {
+      if (!etat.courant) return;
+      inserer($("goun"), ($("goun").value && !/\s$/.test($("goun").value) ? " " : "") + e.mot);
+    };
+    ul.append(li);
+  }
+}
+
+function inserer(champ, texte) {
+  const a = champ.selectionStart ?? champ.value.length, b = champ.selectionEnd ?? a;
+  champ.value = champ.value.slice(0, a) + texte + champ.value.slice(b);
+  champ.selectionStart = champ.selectionEnd = a + texte.length;
+  champ.focus();
+  champ.dispatchEvent(new Event("input"));
+}
+
+// ------------------------------------------------------------------ export et publication
+
+async function exporter() {
+  if (!etat.courant) return;
+  lireFormulaire();
+  $("enregistre").textContent = "…";
+  await enregistrerMaintenant();
+  if (!etat.courant.goun.trim()) return toast("Écris d'abord la transcription.", true);
+  $("exporter").disabled = true;
+  try {
+    let audioWav = null;
+    if (!etat.ffmpeg.opus) audioWav = Array.from(await Son.rendreWav());
+    const m = await invoke("exporter_extrait", { id: etat.courant.id, audioWav });
+    Object.assign(etat.courant, { statut: m.statut, export: m.export });
+    const i = etat.extraits.findIndex((x) => x.id === m.id);
+    if (i >= 0) etat.extraits[i] = m;
+    afficherStatut();
+    afficherListe();
+    majBoutonPublier();
+    toast(`Exporté : ${m.export.yaml}`);
+  } catch (e) {
+    toast("Export impossible : " + e, true);
+  } finally {
+    $("exporter").disabled = false;
+  }
+}
+
+async function publier() {
+  await enregistrerMaintenant();
+  $("bouton-publier").disabled = true;
+  toast("Publication en cours…");
+  try {
+    const r = await invoke("publier");
+    toast(`Branche ${r.branche} poussée (${r.fichiers} fichiers). La page de PR s'ouvre : relis, puis fusionne sur GitHub.`);
+    await chargerListe();
+    if (etat.courant) {
+      const m = etat.extraits.find((x) => x.id === etat.courant.id);
+      if (m) Object.assign(etat.courant, { statut: m.statut });
+      afficherStatut();
+    }
+  } catch (e) {
+    toast("Publication impossible : " + e, true);
+  } finally {
+    majBoutonPublier();
+    majPastilles();
+  }
+}
+
+async function supprimer() {
+  if (!etat.courant) return;
+  if (!confirm("Supprimer cet extrait de l'Atelier ? (Les fichiers déjà exportés dans gunble restent.)")) return;
+  try {
+    await invoke("supprimer_extrait", { id: etat.courant.id });
+    Son.arreter();
+    etat.courant = null;
+    $("fiche").hidden = true;
+    $("vide").hidden = false;
+    await chargerListe();
+  } catch (e) {
+    toast("Suppression impossible : " + e, true);
+  }
+}
+
+// ------------------------------------------------------------------ réglages
+
+async function ouvrirReglages() {
+  const r = await invoke("lire_reglages");
+  $("r-depot").value = r.depot_gunble || "";
+  $("r-contributeur").value = r.contributeur || "";
+  $("r-ffmpeg").value = r.ffmpeg || "";
+  $("reglages").showModal();
+}
+
+async function enregistrerReglages(e) {
+  e.preventDefault();
+  try {
+    await invoke("ecrire_reglages", {
+      reglages: { depot_gunble: $("r-depot").value.trim(), contributeur: $("r-contributeur").value.trim(), ffmpeg: $("r-ffmpeg").value.trim() },
+    });
+    $("reglages").close();
+    await majPastilles();
+    await chargerDictionnaire();
+    toast("Réglages enregistrés.");
+  } catch (err) {
+    toast("Réglages non enregistrés : " + err, true);
+  }
+}
+
+// ------------------------------------------------------------------ démarrage
+
+function brancher() {
+  Son.init($("onde"), $("onde-temps"), (sel) => {
+    if (!etat.courant) return;
+    etat.courant.edition = { ...etat.courant.edition, debut: sel.debut, fin: sel.fin };
+    modifie();
+  });
+  const vitesse = () => parseFloat($("vitesse").value);
+  $("lire-selection").onclick = () => Son.lireSelection(vitesse());
+  $("lire-tout").onclick = () => Son.lireTout(vitesse());
+  $("stop").onclick = () => Son.arreter();
+  $("tout-selectionner").onclick = () => Son.toutGarder();
+  $("ecouter-traite").onclick = async () => {
+    lireFormulaire();
+    try {
+      const octets = await invoke("apercu_traite", { id: etat.courant.id, meta: etat.courant });
+      Son.lireBlob(octets, "audio/ogg", vitesse());
+    } catch (e) {
+      toast("Aperçu impossible : " + e, true);
+    }
+  };
+
+  for (const c of ["goun", "fr", "fr_literal", "note", "langue", "type", "debruitage", "volume"]) {
+    $(c).addEventListener("input", modifie);
+    $(c).addEventListener("change", modifie);
+  }
+  $("decouper").onclick = decouper;
+  $("exporter").onclick = exporter;
+  $("supprimer").onclick = supprimer;
+  $("source-lien").onclick = () => etat.courant?.source?.url && invoke("ouvrir_lien", { url: etat.courant.source.url });
+  $("bouton-publier").onclick = publier;
+  $("bouton-reglages").onclick = ouvrirReglages;
+  $("r-choisir").onclick = async () => {
+    const d = await invoke("choisir_dossier");
+    if (d) $("r-depot").value = d;
+  };
+  $("r-enregistrer").onclick = enregistrerReglages;
+  $("recherche").addEventListener("input", rechercher);
+
+  for (const b of document.querySelectorAll(".filtres button")) {
+    b.onclick = () => {
+      document.querySelectorAll(".filtres button").forEach((x) => x.classList.toggle("actif", x === b));
+      etat.filtre = b.dataset.filtre;
+      afficherListe();
+    };
+  }
+
+  const palette = $("palette");
+  for (const c of CARACTERES) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = NOMS_TONS[c] ? "◌" + c : c;
+    b.title = NOMS_TONS[c] ? `${NOMS_TONS[c]} (sur la lettre juste avant)` : c;
+    b.onclick = () => inserer($("goun"), c);
+    palette.append(b);
+  }
+
+  // Espace = écouter la sélection (hors des champs de saisie)
+  document.addEventListener("keydown", (e) => {
+    if (e.code === "Space" && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName) && etat.courant) {
+      e.preventDefault();
+      Son.lireSelection(vitesse());
+    }
+  });
+}
+
+async function demarrer() {
+  brancher();
+  await listen("extrait-recu", async (ev) => {
+    const m = ev.payload;
+    etat.extraits.unshift(m);
+    afficherListe();
+    toast(`Nouvel extrait reçu${m.source?.compte ? " de @" + m.source.compte : ""}.`);
+    if (!etat.courant) ouvrir(m.id);
+  });
+  await listen("serveur-erreur", (ev) => {
+    $("bandeau").textContent = ev.payload;
+    $("bandeau").hidden = false;
+  });
+  await Promise.all([chargerListe(), majPastilles(), chargerDictionnaire()]);
+}
+
+demarrer();

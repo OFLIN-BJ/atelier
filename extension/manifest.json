@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Atelier — capture audio",
+  "short_name": "Atelier",
+  "version": "0.1.0",
+  "description": "Capture le son d'un onglet (jamais l'image) et l'envoie à l'Atelier, l'environnement d'édition linguistique de Gunble.",
+  "icons": {
+    "16": "icones/icone-16.png",
+    "48": "icones/icone-48.png",
+    "128": "icones/icone-128.png"
+  },
+  "action": {
+    "default_title": "Atelier — capturer le son de cet onglet",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icones/icone-16.png",
+      "32": "icones/icone-32.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": ["tabCapture", "offscreen", "activeTab", "scripting", "storage", "alarms"],
+  "host_permissions": ["http://127.0.0.1:47321/*"],
+  "commands": {
+    "basculer-capture": {
+      "suggested_key": { "default": "Alt+Shift+R" },
+      "description": "Démarrer / arrêter la capture du son de l'onglet"
+    }
+  }
+}

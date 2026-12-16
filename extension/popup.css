@@ -1,0 +1,16 @@
+:root { color-scheme: light dark; --rouge: #c81e1e; --vert: #1f8a4c; --gris: #888; }
+body { font: 13px/1.4 system-ui, sans-serif; width: 280px; margin: 0; padding: 12px; }
+header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.pastille { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: #8883; }
+.pastille.ok { background: color-mix(in srgb, var(--vert) 20%, transparent); color: var(--vert); }
+.pastille.ko { background: color-mix(in srgb, var(--rouge) 15%, transparent); color: var(--rouge); }
+.bouton { width: 100%; padding: 12px; font-size: 15px; font-weight: 600; border: 0; border-radius: 10px;
+  background: #222; color: #fff; cursor: pointer; }
+.bouton.rec { background: var(--rouge); }
+.chrono { text-align: center; font-variant-numeric: tabular-nums; margin: 6px 0; min-height: 1.2em; color: var(--rouge); }
+.source { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 8px 0; }
+.source dt { color: var(--gris); }
+.source dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file { color: #b26b00; min-height: 1em; margin: 6px 0; }
+.aide { color: var(--gris); font-size: 11px; margin: 8px 0 0; }
+kbd { font: 11px monospace; border: 1px solid #8886; border-radius: 3px; padding: 0 3px; }

@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Atelier — Gunble</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="barre">
+    <strong class="logo">Atelier</strong>
+    <span id="pastille-ffmpeg" class="pastille">ffmpeg…</span>
+    <span id="pastille-depot" class="pastille">dépôt…</span>
+    <span id="pastille-dico" class="pastille">dictionnaire…</span>
+    <span class="espace"></span>
+    <button id="bouton-publier" class="secondaire" title="Pousse les extraits exportés sur une branche et ouvre la page de PR">Publier</button>
+    <button id="bouton-reglages" class="secondaire" title="Réglages">⚙</button>
+  </header>
+  <div id="bandeau" class="bandeau" hidden></div>
+
+  <div class="corps">
+    <aside class="liste">
+      <div class="filtres">
+        <button data-filtre="tous" class="actif">Tous</button>
+        <button data-filtre="a-faire">À faire</button>
+        <button data-filtre="exportes">Exportés</button>
+      </div>
+      <ul id="liste-extraits"></ul>
+    </aside>
+
+    <main id="editeur" class="editeur">
+      <div id="vide" class="vide">
+        <h2>Aucun extrait sélectionné</h2>
+        <p>Dans le navigateur, lance une vidéo et appuie sur <kbd>Alt</kbd>+<kbd>Maj</kbd>+<kbd>R</kbd>
+          (ou clique sur l'icône de l'extension) pour capturer un passage. Il apparaîtra ici tout seul.</p>
+      </div>
+
+      <section id="fiche" hidden>
+        <div class="source">
+          <div>
+            <strong id="source-titre"></strong>
+            <span id="source-infos" class="discret"></span>
+          </div>
+          <button id="source-lien" class="lien">ouvrir la vidéo ↗</button>
+        </div>
+
+        <div class="onde-cadre">
+          <canvas id="onde"></canvas>
+          <div id="onde-temps" class="onde-temps"></div>
+        </div>
+        <div class="commandes">
+          <button id="lire-selection" title="Espace">▶ Sélection</button>
+          <button id="lire-tout">▶ Tout</button>
+          <button id="stop">■</button>
+          <label>Vitesse
+            <select id="vitesse">
+              <option value="1">1×</option>
+              <option value="0.75">0,75×</option>
+              <option value="0.5">0,5×</option>
+            </select>
+          </label>
+          <button id="tout-selectionner" class="secondaire">Tout garder</button>
+          <span class="espace"></span>
+          <label><input type="checkbox" id="debruitage"> Débruitage</label>
+          <label><input type="checkbox" id="volume"> Volume égalisé</label>
+          <button id="ecouter-traite" class="secondaire" title="Écouter le résultat découpé et filtré par ffmpeg">▶ Résultat</button>
+        </div>
+
+        <div class="formulaire">
+          <div class="ligne">
+            <label>Langue
+              <select id="langue">
+                <option value="gun">gun</option>
+                <option value="fon">fon</option>
+                <option value="gej">mina (gej)</option>
+                <option value="bba">bariba (bba)</option>
+                <option value="tbz">ditammari (tbz)</option>
+              </select>
+            </label>
+            <label>Type
+              <select id="type">
+                <option>phrase</option><option>expression</option><option>proverbe</option>
+                <option>dialogue</option><option>vers</option><option>strophe</option>
+              </select>
+            </label>
+            <span id="statut" class="statut"></span>
+          </div>
+
+          <label class="bloc">Transcription
+            <textarea id="goun" rows="2" placeholder="Ce qui est dit, en gun"></textarea>
+          </label>
+          <div id="palette" class="palette" title="Insérer un caractère"></div>
+
+          <div class="mots-entete">
+            <span>Mots</span>
+            <button id="decouper" class="secondaire">Découper la transcription</button>
+          </div>
+          <table class="mots">
+            <thead><tr><th>Forme</th><th>Entrée du dictionnaire</th><th>Glose (fr)</th><th></th></tr></thead>
+            <tbody id="mots"></tbody>
+          </table>
+
+          <label class="bloc">Traduction
+            <textarea id="fr" rows="2" placeholder="Traduction française"></textarea>
+          </label>
+          <label class="bloc"><span>Mot à mot <span class="discret">(facultatif)</span></span>
+            <input id="fr_literal">
+          </label>
+          <label class="bloc"><span>Note, contexte, usage <span class="discret">(facultatif)</span></span>
+            <textarea id="note" rows="2"></textarea>
+          </label>
+
+          <div class="actions">
+            <button id="exporter" class="principal">Exporter vers gunble</button>
+            <span id="enregistre" class="discret"></span>
+            <span class="espace"></span>
+            <button id="supprimer" class="danger">Supprimer l'extrait</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <aside class="dico">
+      <input id="recherche" type="search" placeholder="Chercher dans le dictionnaire (gun ou français)">
+      <ul id="resultats"></ul>
+    </aside>
+  </div>
+
+  <dialog id="reglages">
+    <form method="dialog">
+      <h3>Réglages</h3>
+      <label class="bloc">Clone du dépôt gunble
+        <span class="ligne">
+          <input id="r-depot" placeholder="C:\…\gunble">
+          <button type="button" id="r-choisir" class="secondaire">Choisir…</button>
+        </span>
+      </label>
+      <label class="bloc"><span>Contributeur <span class="discret">(inscrit dans les fichiers exportés)</span></span>
+        <input id="r-contributeur">
+      </label>
+      <label class="bloc"><span>Chemin de ffmpeg <span class="discret">(vide = le trouver tout seul)</span></span>
+        <input id="r-ffmpeg" placeholder="ffmpeg">
+      </label>
+      <div class="actions">
+        <span class="espace"></span>
+        <button value="annuler" class="secondaire">Annuler</button>
+        <button id="r-enregistrer" value="ok" class="principal">Enregistrer</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toasts" class="toasts"></div>
+  <script src="dictionnaire.js"></script>
+  <script src="audio.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

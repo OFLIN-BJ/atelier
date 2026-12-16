@@ -1,0 +1,11 @@
+# Code seulement : aucun extrait, aucune donnée ne doit entrer dans ce dépôt.
+node_modules/
+atelier/src-tauri/target/
+atelier/src-tauri/gen/schemas/
+*.webm
+*.ogg
+*.wav
+*.m4a
+*.mp3
+.DS_Store
+Thumbs.db

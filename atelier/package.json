@@ -1,0 +1,14 @@
+{
+  "name": "atelier",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Atelier — environnement d'édition linguistique de Gunble",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

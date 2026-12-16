@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <strong>Atelier</strong>
+    <span id="atelier" class="pastille">…</span>
+  </header>
+
+  <button id="bouton" class="bouton">● Capturer le son</button>
+  <p id="chrono" class="chrono"></p>
+
+  <dl class="source">
+    <dt>Onglet</dt><dd id="onglet">—</dd>
+    <dt>Langue</dt>
+    <dd>
+      <select id="langue">
+        <option value="gun">gun</option>
+        <option value="fon">fon</option>
+        <option value="gej">mina (gej)</option>
+        <option value="bba">bariba (bba)</option>
+        <option value="tbz">ditammari (tbz)</option>
+      </select>
+    </dd>
+  </dl>
+
+  <p id="file" class="file"></p>
+  <p class="aide">Raccourci : <kbd>Alt</kbd>+<kbd>Maj</kbd>+<kbd>R</kbd> · seul le son est enregistré, jamais l'image.</p>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
