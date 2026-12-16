@@ -30,7 +30,7 @@ débruitage, volume égalisé, export en `.ogg` Opus. Sinon il découpe lui-mêm
 
 ## Utiliser
 
-1. Lancer une vidéo, appuyer sur **Alt+Maj+R** (ou cliquer sur l'icône) au début du passage, puis à la fin.
+1. Lancer une vidéo, appuyer sur **Alt+Maj+G** (ou cliquer sur l'icône) au début du passage, puis à la fin.
    Si ce raccourci est déjà pris par une autre extension, Chrome ne l'attribue pas : la fenêtre de
    l'extension le signale, et le lien « En choisir un » ouvre `chrome://extensions/shortcuts`.
 2. L'extrait apparaît dans l'Atelier. Glisser sur la forme d'onde pour garder la bonne partie ;
