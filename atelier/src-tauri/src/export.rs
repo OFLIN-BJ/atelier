@@ -8,14 +8,21 @@ use serde_json::{json, Map, Value};
 pub fn nettoyer(s: &str) -> String {
     let mut sortie = String::new();
     for c in s.to_lowercase().chars() {
+        // signes posés sur la lettre d'avant (tons, nasale, point en dessous) : ignorés
+        if ('\u{300}'..='\u{36f}').contains(&c) {
+            continue;
+        }
         let c = match c {
-            'à' | 'â' | 'á' | 'ä' => 'a',
+            'à' | 'â' | 'á' | 'ä' | 'ạ' => 'a',
             'é' | 'è' | 'ê' | 'ë' | 'ɛ' | 'ẹ' => 'e',
-            'î' | 'ï' | 'í' | 'ì' => 'i',
+            'î' | 'ï' | 'í' | 'ì' | 'ị' => 'i',
             'ô' | 'ó' | 'ò' | 'ö' | 'ɔ' | 'ọ' => 'o',
-            'û' | 'ù' | 'ú' | 'ü' => 'u',
-            'ɖ' => 'd',
-            'ŋ' => 'n',
+            'û' | 'ù' | 'ú' | 'ü' | 'ụ' => 'u',
+            'ɖ' | 'ḍ' => 'd',
+            'ṣ' => 's',
+            'ḥ' => 'h',
+            'ṭ' => 't',
+            'ŋ' | 'ṇ' => 'n',
             c => c,
         };
         if c.is_ascii_alphanumeric() {
@@ -210,6 +217,13 @@ mod tests {
         let mut m = exemple();
         m["titre"] = json!("Actions et perceptions : Les béninois jugent le bilan");
         assert_eq!(identifiant(&m), "ph-atelier-actions-et-perceptions-les-beninois-20261216-090858-8a860b");
+    }
+
+    #[test]
+    fn signes_ignores() {
+        // h + point en dessous (combinant), ɛ + ton haut (combinant), ṣ précomposé
+        assert_eq!(nettoyer("ḥe ɛ\u{301} ṣɔ"), "he-e-so");
+        assert_eq!(nettoyer("Iya h\u{323}e"), "iya-he");
     }
 
     #[test]

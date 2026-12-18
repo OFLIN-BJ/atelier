@@ -19,8 +19,9 @@ const etat = {
 };
 
 const LIBELLES = { brouillon: "brouillon", exporte: "exporté", publie: "publié", modifie: "modifié" };
-const CARACTERES = ["ɛ", "ɔ", "ẹ", "ọ", "ɖ", "ŋ", "ɣ", "ʋ", "́", "̀", "̂", "̌", "̃"];
-const NOMS_TONS = { "́": "ton haut ´", "̀": "ton bas `", "̂": "ton descendant ^", "̌": "ton montant ˇ", "̃": "nasale ~" };
+const CARACTERES = ["ɛ", "ɔ", "ẹ", "ọ", "ṣ", "ɖ", "ŋ", "ɣ", "ʋ", "́", "̀", "̂", "̌", "̃", "̣"];
+// signes qui se posent sur la lettre juste avant (tons, nasale, point en dessous)
+const NOMS_TONS = { "́": "ton haut ´", "̀": "ton bas `", "̂": "ton descendant ^", "̌": "ton montant ˇ", "̃": "nasale ~", "̣": "point en dessous ." };
 const virgule = (x, d = 1) => Number(x).toFixed(d).replace(".", ",");
 
 // ------------------------------------------------------------------ petits outils
