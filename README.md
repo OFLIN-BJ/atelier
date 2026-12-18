@@ -42,7 +42,11 @@ débruitage, volume égalisé, export en `.ogg` Opus. Sinon il découpe lui-mêm
    - **Zoom** : `Ctrl`+molette, `+` / `−`, `Z` (sélection), `Maj+Z` (tout). `Alt`+molette : hauteur de l'onde.
    - **Écoute** : `Espace`, `L` pour boucler la sélection. **`W` maintenu = l'original brut** capturé,
      au même moment de la phrase ; `Maj+W` = sans les effets.
-   - **Effets** (curseurs) : volume, débruitage et vitesse (ffmpeg), volume égalisé ; gain et fondus par clip.
+   - **Effets** (curseurs) : volume, débruitage, vitesse et **hauteur de voix** (−12 à +12 demi-tons, le débit
+     ne change pas ; ffmpeg), volume égalisé ; gain et fondus par clip.
+   - **Égaliseur graphique** : six points à glisser sur la courbe (molette = largeur, double-clic = zéro),
+     spectre en direct derrière, préréglages pour la voix (claire, chaude, moins de grave, moins de « s »,
+     radio, téléphone), interrupteur pour comparer avec / sans.
    - **Nouvelle entrée** (`N`, ou clic droit sur la sélection) : le passage sélectionné devient un
      nouvel extrait à monter, transcrire et exporter à part ; on reste sur l'enregistrement d'origine.
    - **Inverser** (`I`) : la sélection ou le clip est lu à l'envers (clic droit → « Remettre à l'endroit »).

@@ -206,14 +206,21 @@ fn ouvrir_lien(url: String) -> Result<(), String> {
 /// Source que l'interface écoute et exporte : l'original débruité et/ou mis à la vitesse voulue
 /// (WAV 48 kHz mono). Gardée en cache dans le dossier de l'extrait.
 #[tauri::command]
-async fn source_traitee(app: AppHandle, id: String, debruitage: f64, vitesse: f64) -> Result<tauri::ipc::Response, String> {
+async fn source_traitee(
+    app: AppHandle,
+    id: String,
+    debruitage: f64,
+    vitesse: f64,
+    hauteur: Option<f64>,
+) -> Result<tauri::ipc::Response, String> {
     let r = stockage::lire_reglages(&app);
     let dossier = stockage::dossier_extrait(&app, &id)?;
     let original = stockage::fichier_original(&dossier, &stockage::lire_meta(&dossier)?);
-    let (d, v) = rendu::parametres(debruitage, vitesse);
-    let nom = format!("cache-{d}-{:03}.wav", (v * 100.0).round() as u32);
-    let garder = [nom.clone(), format!("cache-0-{:03}.wav", (v * 100.0).round() as u32)];
-    // on ne garde que la version demandée et sa version sans débruitage (écoute « sans effets »)
+    let (d, v, h) = rendu::parametres(debruitage, vitesse, hauteur.unwrap_or(0.0));
+    let vv = (v * 100.0).round() as u32;
+    let nom = format!("cache-{d}-{vv:03}-{}.wav", (h * 2.0).round() as i32);
+    let garder = [nom.clone(), format!("cache-0-{vv:03}-0.wav")];
+    // on ne garde que la version demandée et sa version sans effets (écoute « Maj+W »)
     if let Ok(liste) = fs::read_dir(&dossier) {
         for f in liste.flatten() {
             let n = f.file_name().to_string_lossy().to_string();
@@ -225,7 +232,7 @@ async fn source_traitee(app: AppHandle, id: String, debruitage: f64, vitesse: f6
     let cible = dossier.join(&nom);
     if !cible.is_file() {
         let tmp = dossier.join(format!("{nom}.tmp.wav"));
-        rendu::traiter_source(&outils::chemin_ffmpeg(&r.ffmpeg), &original, &tmp, d, v)?;
+        rendu::traiter_source(&outils::chemin_ffmpeg(&r.ffmpeg), &original, &tmp, d, v, h)?;
         fs::rename(&tmp, &cible).map_err(|e| e.to_string())?;
     }
     Ok(tauri::ipc::Response::new(fs::read(&cible).map_err(|e| e.to_string())?))

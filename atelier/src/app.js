@@ -69,6 +69,7 @@ async function majPastilles() {
   const raison = etat.ffmpeg.present ? "" : "Demande ffmpeg";
   etat.faders.debruitage?.activer(etat.ffmpeg.present, raison);
   etat.faders.vitesse?.activer(etat.ffmpeg.present, raison);
+  etat.faders.hauteur?.activer(etat.ffmpeg.present, raison);
   await majPastilleDepot();
   majBoutonPublier();
 }
@@ -245,7 +246,8 @@ async function ouvrir(id) {
     remplirEffets();
     majStats();
     if (aConvertir) { $("enregistre").textContent = "…"; enregistrerMaintenant(); }
-    if (ed.debruitage > 0 || ed.vitesse !== 1) preparerSource();
+    Egaliseur.definir(ed.egaliseur);
+    if (ed.debruitage > 0 || ed.vitesse !== 1 || ed.hauteur) preparerSource();
     Piste.definirGainVue(Moteur.gainAffiche);
   } catch (e) {
     toast("Impossible de lire ce son : " + e, true);
@@ -257,19 +259,22 @@ function preparerSource() {
   const ed = etat.courant?.edition;
   if (!ed) return;
   const id = etat.courant.id, jeton = etat.jeton;
-  const neutre = !(ed.debruitage > 0) && ed.vitesse === 1;
+  const hauteur = ed.hauteur || 0;
+  const neutre = !(ed.debruitage > 0) && ed.vitesse === 1 && !hauteur;
   if (neutre || !etat.ffmpeg.present) {
     etat.preparation = Moteur.definirSource(null, null).then(apresSource);
     return etat.preparation;
   }
   $("calcul").hidden = false;
-  $("calcul-texte").textContent = ed.debruitage > 0 ? "Débruitage en cours…" : "Changement de vitesse…";
-  const demande = { d: ed.debruitage, v: ed.vitesse };
+  $("calcul-texte").textContent = "Préparation du son (débruitage, vitesse, hauteur)…";
+  const demande = { d: ed.debruitage, v: ed.vitesse, h: hauteur };
   etat.demande = demande;
   etat.preparation = (async () => {
     try {
-      const traite = await invoke("source_traitee", { id, debruitage: demande.d, vitesse: demande.v });
-      const sansEffets = demande.d > 0 && demande.v !== 1 ? await invoke("source_traitee", { id, debruitage: 0, vitesse: demande.v }) : null;
+      const traite = await invoke("source_traitee", { id, debruitage: demande.d, vitesse: demande.v, hauteur: demande.h });
+      // Maj+W (sans effets) : seule la vitesse est gardée, pour rester calé sur la piste
+      const sansEffets = (demande.d > 0 || demande.h) && demande.v !== 1
+        ? await invoke("source_traitee", { id, debruitage: 0, vitesse: demande.v, hauteur: 0 }) : null;
       if (jeton !== etat.jeton || etat.demande !== demande) return;
       await Moteur.definirSource(traite, sansEffets);
       apresSource();
@@ -312,6 +317,7 @@ function majStats() {
   $("stat-duree").textContent = `${virgule(d)} s`;
   const morceaux = [`original ${virgule(Moteur.dureeOriginal)} s`, `${Piste.nbClips} clip${Piste.nbClips > 1 ? "s" : ""}`];
   if (ed.vitesse !== 1) morceaux.push(`vitesse ${virgule(ed.vitesse, 2)}×`);
+  if (ed.hauteur) morceaux.push(`voix ${ed.hauteur > 0 ? "+" : "−"}${virgule(Math.abs(ed.hauteur))} demi-ton${Math.abs(ed.hauteur) > 1 ? "s" : ""}`);
   $("stat-detail").textContent = morceaux.join(" · ");
   $("t-total").textContent = "/ " + Piste.fmt(d);
   $("t-annuler").disabled = !Piste.peutAnnuler;
@@ -427,6 +433,18 @@ function construireEffets() {
       modifie();
     },
   });
+  etat.faders.hauteur = Controles.Fader({
+    libelle: "Hauteur de voix", min: -12, max: 12, pas: 0.5, valeur: 0, defaut: 0,
+    format: (v) => (v ? `${v > 0 ? "+" : "−"}${virgule(Math.abs(v))} dt` : "0 dt"),
+    aide: "Voix plus grave (vers le bas) ou plus aiguë (vers le haut), en demi-tons. Le débit ne change pas.",
+    surChange: (v, fini) => {
+      if (!ed() || !fini || (ed().hauteur || 0) === v) return;
+      ed().hauteur = v;
+      preparerSource();
+      majStats();
+      modifie();
+    },
+  });
   etat.normaliser = Controles.Interrupteur({
     libelle: "Volume égalisé",
     aide: "Amène la voix à un niveau standard (−18 LUFS), sans saturer",
@@ -438,13 +456,46 @@ function construireEffets() {
       modifie();
     },
   });
-  const sep = Object.assign(document.createElement("div"), { className: "separateur-v" });
-  const col = Object.assign(document.createElement("div"), { className: "colonne-interrupteurs" });
-  col.append(etat.normaliser.el);
-  const note = Object.assign(document.createElement("p"), { className: "vide-petit" });
-  note.textContent = "Tout ce que tu règles ici s'entend tout de suite, et part tel quel à l'export.";
-  col.append(note);
-  zone.append(etat.faders.gain.el, etat.faders.debruitage.el, etat.faders.vitesse.el, sep, col);
+  $("place-normaliser").append(etat.normaliser.el);
+  zone.append(etat.faders.gain.el, etat.faders.debruitage.el, etat.faders.vitesse.el, etat.faders.hauteur.el);
+
+  // égaliseur graphique
+  Egaliseur.init($("eq-toile"), {
+    surChange: (eq, fini) => {
+      if (!ed()) return;
+      ed().egaliseur = eq;
+      Moteur.definirEgaliseur(eq);
+      etat.eqActif.valeur = eq.actif;
+      $("eq-preset").value = "";
+      if (fini) modifie();
+    },
+  });
+  const sel = $("eq-preset");
+  sel.innerHTML = `<option value="">Préréglages…</option>` +
+    Object.entries(Egaliseur.PRESETS).map(([k, p]) => `<option value="${k}">${p.nom}</option>`).join("");
+  sel.onchange = () => {
+    if (!ed() || !sel.value) return;
+    const eq = Egaliseur.preset(sel.value);
+    ed().egaliseur = eq;
+    Egaliseur.definir(eq);
+    Moteur.definirEgaliseur(eq);
+    etat.eqActif.valeur = true;
+    modifie();
+  };
+  etat.eqActif = Controles.Interrupteur({
+    libelle: "",
+    aide: "Allumer / éteindre l'égaliseur (pour comparer)",
+    valeur: true,
+    surChange: (v) => {
+      if (!ed()) return;
+      const eq = { ...Egaliseur.valeur, actif: v };
+      ed().egaliseur = eq;
+      Egaliseur.definir(eq);
+      Moteur.definirEgaliseur(eq);
+      modifie();
+    },
+  });
+  $("place-eq-actif").append(etat.eqActif.el);
 }
 
 function remplirEffets() {
@@ -452,6 +503,9 @@ function remplirEffets() {
   etat.faders.gain.valeur = ed.gain_db || 0;
   etat.faders.debruitage.valeur = ed.debruitage || 0;
   etat.faders.vitesse.valeur = ed.vitesse || 1;
+  etat.faders.hauteur.valeur = ed.hauteur || 0;
+  etat.eqActif.valeur = ed.egaliseur ? ed.egaliseur.actif !== false : true;
+  $("eq-preset").value = "";
   etat.normaliser.valeur = !!ed.normaliser;
 }
 
@@ -523,6 +577,7 @@ function animer() {
     }
     Piste.dessiner();
     dessinerVumetre(Moteur.niveau());
+    if (!document.querySelector('[data-panneau="montage"]').hidden) Egaliseur.dessiner(Moteur.spectre());
     if (Moteur.enLecture) animation = requestAnimationFrame(pas);
     else { animation = null; finLecture(); }
   };
@@ -531,6 +586,7 @@ function animer() {
 
 function finLecture() {
   majTransport();
+  Egaliseur.dessiner();
   dessinerVumetre(0);
   $("t-temps").textContent = Piste.fmt(Piste.curseur);
   Piste.dessiner();
@@ -915,7 +971,7 @@ function allerA(t) {
 function brancher() {
   Icones.remplacer();
   Fenetre.brancher();
-  Fenetre.surTheme(() => { Piste.lireCouleurs(); majIconeTheme(); dessinerVumetre(0); });
+  Fenetre.surTheme(() => { Piste.lireCouleurs(); Egaliseur.lireCouleurs(); majIconeTheme(); dessinerVumetre(0); });
   majIconeTheme();
 
   Piste.init($("piste"), $("defilement"), $("defil-pouce"), {

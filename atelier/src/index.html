@@ -153,21 +153,24 @@
         <!-- panneaux du bas (changés par le dock) -->
         <div class="panneaux">
           <div data-panneau="montage" class="grille montage">
-            <div class="carte">
-              <div class="carte-entete"><h3>Effets</h3><span class="discret">entendus à l'écoute, appliqués à l'export</span></div>
+            <div class="carte effets">
+              <div class="carte-entete"><h3>Effets</h3><span id="place-normaliser"></span></div>
               <div id="faders-effets" class="faders"></div>
+            </div>
+            <div class="carte egaliseur">
+              <div class="carte-entete">
+                <h3>Égaliseur</h3>
+                <div class="eq-outils">
+                  <span id="place-eq-actif"></span>
+                  <select id="eq-preset" title="Préréglages pour la voix"></select>
+                </div>
+              </div>
+              <canvas id="eq-toile" title="Glisse les points · molette sur un point : largeur · double-clic : remettre à zéro"></canvas>
             </div>
             <div class="carte">
               <div class="carte-entete"><h3 id="clip-titre">Clip</h3><span id="clip-sous" class="discret"></span></div>
               <div id="faders-clip" class="faders"></div>
               <p id="clip-vide" class="vide-petit">Clique sur un clip de la piste pour régler son gain et ses fondus.</p>
-            </div>
-            <div class="carte sortie">
-              <div class="carte-entete"><h3>Sortie</h3></div>
-              <p class="discret petit">Le fichier exporté est exactement ce que tu entends dans l'Atelier.</p>
-              <button id="ouvrir-lecteur" class="bouton verre large"><i data-ico="casque"></i><span>Écouter dans Windows</span></button>
-              <button id="ouvrir-son-exporte" class="bouton verre large"><i data-ico="fichier"></i><span>Ouvrir le son exporté</span></button>
-              <div class="astuce-w"><kbd>W</kbd> maintenu : original brut · <kbd>Maj</kbd>+<kbd>W</kbd> : sans effets</div>
             </div>
           </div>
 
@@ -212,6 +215,9 @@
             </div>
             <div class="carte actions-fichier">
               <div class="carte-entete"><h3>Actions</h3></div>
+              <p class="discret petit">Le fichier exporté est exactement ce que tu entends dans l'Atelier.</p>
+              <button id="ouvrir-lecteur" class="bouton verre large"><i data-ico="casque"></i><span>Écouter dans Windows</span></button>
+              <button id="ouvrir-son-exporte" class="bouton verre large"><i data-ico="fichier"></i><span>Ouvrir le son exporté</span></button>
               <div id="maj-auto-place"></div>
               <button id="ouvrir-export" class="bouton verre large"><i data-ico="dossier"></i><span>Ouvrir dans l'explorateur</span></button>
               <button id="dupliquer" class="bouton verre large"><i data-ico="copie"></i><span>Dupliquer l'extrait</span></button>
@@ -301,6 +307,7 @@
       <p><kbd>M</kbd> Marqueur</p>
       <p><kbd>N</kbd> Nouvelle entrée avec la sélection</p>
       <p><kbd>I</kbd> Inverser (lire à l'envers)</p>
+      <p>Égaliseur : glisser les points, molette = largeur, double-clic = zéro</p>
       <p><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> Annuler / rétablir</p>
     </div>
     <div><h4>Vue</h4>
@@ -325,6 +332,7 @@
 <script src="fenetre.js"></script>
 <script src="dictionnaire.js"></script>
 <script src="moteur.js"></script>
+<script src="egaliseur.js"></script>
 <script src="piste.js"></script>
 <script src="app.js"></script>
 </body>

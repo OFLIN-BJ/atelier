@@ -131,7 +131,9 @@ em { font-style: normal; color: var(--discret); font-weight: 400; font-size: 11.
 .fond-voile { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
 :root.avec-fond[data-theme="sombre"] .fond-voile { background: rgba(0, 0, 0, .28); }
 :root.avec-fond[data-theme="clair"] .fond-voile { background: rgba(255, 255, 255, .12); }
-.fenetre > *:not(.fond-image):not(.fond-voile):not(.bord) { position: relative; z-index: 1; }
+.fenetre > :where(:not(.fond-image, .fond-voile, .bord)) { position: relative; z-index: 1; }
+/* la barre du haut passe devant les cartes : la liste du dictionnaire s'ouvre par-dessus tout */
+.fenetre > .barre-haut { z-index: 40; }
 
 .bord { position: absolute; z-index: 50; }
 .bord.n, .bord.s { left: 10px; right: 10px; height: 5px; cursor: ns-resize; }
@@ -184,9 +186,9 @@ em { font-style: normal; color: var(--discret); font-weight: 400; font-size: 11.
   position: absolute; top: 46px; left: 0; right: 0; z-index: 30; max-height: 60vh; overflow: auto;
   border-radius: 18px; padding: 8px; box-shadow: var(--ombre);
 }
-:root:not(.avec-fond)[data-theme="sombre"] .pop, :root:not(.avec-fond)[data-theme="sombre"] .menu,
+:root:not(.avec-fond)[data-theme="sombre"] .menu,
 :root:not(.avec-fond)[data-theme="sombre"] .dialogue { background: rgba(22, 22, 22, .96); }
-:root:not(.avec-fond)[data-theme="clair"] .pop, :root:not(.avec-fond)[data-theme="clair"] .menu,
+:root:not(.avec-fond)[data-theme="clair"] .menu,
 :root:not(.avec-fond)[data-theme="clair"] .dialogue { background: rgba(255, 255, 255, .97); }
 #resultats { list-style: none; margin: 0; padding: 0; }
 #resultats li { padding: 9px 10px 9px 44px; border-radius: 12px; position: relative; }
@@ -375,7 +377,16 @@ em { font-style: normal; color: var(--discret); font-weight: 400; font-size: 11.
 .panneaux { min-height: 0; display: flex; }
 .grille { flex: 1; display: grid; gap: var(--ecart); min-height: 0; }
 .grille > .carte { overflow: auto; }
-.grille.montage { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) 260px; }
+.grille.montage { grid-template-columns: auto minmax(300px, 1fr) 240px; }
+.effets .faders { gap: 12px; }
+.effets .fader-v, #faders-clip .fader-v { width: 58px; }
+.egaliseur { display: flex; flex-direction: column; padding-bottom: 12px; }
+.egaliseur .carte-entete { margin-bottom: 8px; }
+#eq-toile { flex: 1; width: 100%; min-height: 0; display: block; border-radius: 12px; background: var(--champ); touch-action: none; }
+.eq-outils { display: flex; align-items: center; gap: 10px; }
+.eq-outils select { font-size: 12px; padding: 3px 8px; }
+#place-normaliser .interrupteur, #place-eq-actif .interrupteur { font-size: 12px; gap: 8px; }
+.eq-outils select { max-width: 140px; }
 .grille.transcription { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .grille.fichier { grid-template-columns: minmax(0, 1fr) 280px; }
 .vide-petit { color: var(--discret); font-size: 12.5px; margin: 6px 0 0; }
@@ -516,3 +527,7 @@ table.mots { width: 100%; border-collapse: collapse; }
 #faders-clip:empty { display: none; }
 .menu .fader-h .fader-libelle { min-width: 0; }
 .carte-entete > .discret { text-align: right; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* la liste du dictionnaire est opaque : rien ne doit transparaître sous les résultats */
+.pop { -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: 0 18px 50px rgba(0, 0, 0, .4); }
+:root[data-theme="sombre"] .pop { background: #161616; }
+:root[data-theme="clair"] .pop { background: #fff; }

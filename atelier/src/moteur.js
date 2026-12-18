@@ -8,7 +8,7 @@
 //   source            l'original débruité / mis à la vitesse voulue (préparé par ffmpeg)
 //   sourceSansEffets  l'original à la vitesse voulue, sans débruitage (Maj+W)
 //   mix               le montage : clips posés sur la piste, avec leur gain et leurs fondus
-//   graphe            mix → normalisation → volume général → sortie
+//   graphe            mix → égaliseur (6 filtres) → normalisation × volume général → sortie
 //
 // Un clip : { id, t, de, a, gain_db, fondu_in, fondu_out, inverse }
 //   t        position sur la piste (secondes du résultat)
@@ -23,7 +23,7 @@ const Moteur = (() => {
   let source = null;              // idem, version traitée
   let sourceSansEffets = null;
   let pics = null;                // pics multi-résolution de la source
-  let edition = { clips: [], vitesse: 1, gain_db: 0, normaliser: false };
+  let edition = { clips: [], vitesse: 1, gain_db: 0, normaliser: false, egaliseur: null };
   let mix = null, mixSansEffets = null;
   let gainNorm = 1;
   let lecture = null;             // { noeud, gain, mode, depart, offset, fin, boucle }
@@ -151,7 +151,7 @@ const Moteur = (() => {
   }
 
   function definirEdition(ed) {
-    edition = { clips: ed.clips || [], vitesse: ed.vitesse || 1, gain_db: ed.gain_db || 0, normaliser: !!ed.normaliser };
+    edition = { clips: ed.clips || [], vitesse: ed.vitesse || 1, gain_db: ed.gain_db || 0, normaliser: !!ed.normaliser, egaliseur: ed.egaliseur || null };
     remixer();
   }
 
@@ -214,13 +214,43 @@ const Moteur = (() => {
 
   // ------------------------------------------------------------ le graphe (écoute ET export)
 
-  function graphe(c, tampon, gain) {
+  function graphe(c, tampon, gain, eq) {
     const src = c.createBufferSource();
     src.buffer = tampon;
+    let noeud = src;
+    const filtres = [];
+    if (eq && eq.actif) {
+      for (const b of eq.bandes) {
+        const f = c.createBiquadFilter();
+        f.type = b.type;
+        f.frequency.value = b.f;
+        f.gain.value = b.g || 0;
+        f.Q.value = b.q || 0.7;
+        noeud.connect(f);
+        noeud = f;
+        filtres.push(f);
+      }
+    }
     const g = c.createGain();
     g.gain.value = gain;
-    src.connect(g);
-    return { src, sortie: g };
+    noeud.connect(g);
+    return { src, sortie: g, filtres };
+  }
+
+  // L'égaliseur change pendant l'écoute : on règle les filtres en place (sans coupure)
+  function definirEgaliseur(eq) {
+    const avant = edition.egaliseur;
+    edition.egaliseur = eq;
+    if (!lecture || lecture.mode !== "traite") return;
+    const memeForme = !!avant?.actif === !!eq?.actif && lecture.filtres.length === (eq?.actif ? eq.bandes.length : 0);
+    if (!memeForme) return relancer();
+    const t = contexte().currentTime;
+    eq?.bandes?.forEach((b, i) => {
+      const f = lecture.filtres[i];
+      f.frequency.setTargetAtTime(b.f, t, 0.015);
+      f.gain.setTargetAtTime(b.g || 0, t, 0.015);
+      f.Q.setTargetAtTime(b.q || 0.7, t, 0.015);
+    });
   }
 
   function tamponDe(c, m) {
@@ -257,12 +287,12 @@ const Moteur = (() => {
   function demarrer(mode, offset, fin, boucle) {
     const c = contexte();
     if (c.state === "suspended") c.resume();
-    let m, gain = 1;
+    let m, gain = 1, eq = null;
     if (mode === "original") m = original;
     else if (mode === "sans-effets") m = (mixSansEffets ||= rendreMix(sourceSansEffets || original, false));
-    else { m = mix; gain = gainSortie(); }
+    else { m = mix; gain = gainSortie(); eq = edition.egaliseur; }
     if (!m) return;
-    const { src, sortie } = graphe(c, tamponDe(c, m), gain);
+    const { src, sortie, filtres } = graphe(c, tamponDe(c, m), gain, eq);
     analyseur ||= Object.assign(c.createAnalyser(), { fftSize: 2048 });
     sortie.connect(analyseur);
     sortie.connect(c.destination);
@@ -273,7 +303,7 @@ const Moteur = (() => {
       src.loopEnd = boucle.b;
       if (offset < boucle.a || offset >= boucle.b) offset = boucle.a;
     }
-    const l = { noeud: src, gain: sortie, mode, depart: c.currentTime, offset, fin, boucle };
+    const l = { noeud: src, gain: sortie, filtres, mode, depart: c.currentTime, offset, fin, boucle };
     src.onended = () => {
       if (lecture === l) {
         lecture = null;
@@ -371,12 +401,21 @@ const Moteur = (() => {
     return m;
   }
 
+  // Spectre de ce qu'on entend (pour l'égaliseur)
+  let tampSpectre = null;
+  function spectre() {
+    if (!analyseur || !lecture) return null;
+    tampSpectre ||= new Uint8Array(analyseur.frequencyBinCount);
+    analyseur.getByteFrequencyData(tampSpectre);
+    return { donnees: tampSpectre, taux: contexte().sampleRate };
+  }
+
   // ------------------------------------------------------------ export : le même graphe, hors ligne
 
   async function rendreWav() {
     if (!mix) throw new Error("rien à rendre");
     const c = new OfflineAudioContext(1, mix.donnees.length, mix.taux);
-    const { src, sortie } = graphe(c, tamponDe(c, mix), gainSortie());
+    const { src, sortie } = graphe(c, tamponDe(c, mix), gainSortie(), edition.egaliseur);
     sortie.connect(c.destination);
     src.start();
     const pcm = (await c.startRendering()).getChannelData(0);
@@ -400,7 +439,7 @@ const Moteur = (() => {
 
   return {
     chargerOriginal, definirSource, definirEdition, definirVolume, crete,
-    lire, arreter, basculerOriginal, basculerSansEffets, niveau, rendreWav, versOriginal, depuisOriginal,
+    lire, arreter, basculerOriginal, definirEgaliseur, spectre, basculerSansEffets, niveau, rendreWav, versOriginal, depuisOriginal,
     surFin(f) { rappelFin = f; },
     get enLecture() { return !!lecture; },
     get mode() { return lecture?.mode || null; },
