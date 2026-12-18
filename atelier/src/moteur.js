@@ -455,7 +455,7 @@ const Moteur = (() => {
   }
 
   return {
-    chargerOriginal, ajouterSource, definirSource, remixer, definirEdition, definirVolume, crete,
+    chargerOriginal, ajouterSource, definirSource, remixer, wav, definirEdition, definirVolume, crete,
     lire, arreter, basculerOriginal, definirEgaliseur, spectre, basculerSansEffets, niveau, rendreWav, versOriginal, depuisOriginal,
     surFin(f) { rappelFin = f; },
     get enLecture() { return !!lecture; },

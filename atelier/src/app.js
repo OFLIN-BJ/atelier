@@ -255,7 +255,13 @@ async function ouvrir(id) {
     // les prises au micro utilisées par les clips
     for (const nom of new Set(ed.clips.map((c) => c.src).filter(Boolean))) {
       try { await Moteur.ajouterSource(nom, await invoke("audio_prise", { id, nom })); }
-      catch (e) { toast(`Prise ${nom} illisible : ${e}`, true); }
+      catch (e) {
+        // ancienne prise en WebM que Windows ne sait pas relire : ffmpeg la convertit en WAV
+        try {
+          if (!etat.ffmpeg.present) throw e;
+          await Moteur.ajouterSource(nom, await invoke("source_traitee", { id, debruitage: 0, vitesse: 1, hauteur: 0, fichier: nom }));
+        } catch (e2) { toast(`Prise ${nom} illisible : ${e2}`, true); }
+      }
     }
     if (jeton !== etat.jeton) return;
     const aConvertir = ancienne.version !== 2 || Math.abs((ancienne.duree_source || 0) - ed.duree_source) > 0.01;
@@ -710,18 +716,26 @@ async function basculerEnregistrement() {
   } catch (e) {
     return toast("Micro inaccessible : " + (e.message || e) + ". Vérifie qu'un micro est branché et autorisé (Réglages Windows → Confidentialité → Microphone).", true);
   }
-  const type = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"].find((t) => MediaRecorder.isTypeSupported(t)) || "";
-  const rec = new MediaRecorder(flux, type ? { mimeType: type, audioBitsPerSecond: 128000 } : undefined);
+  // Le son brut du micro est capté tel quel et gardé en WAV : aucune compression,
+  // donc rien à « décoder » ensuite (le WebM du MediaRecorder ne se relisait pas toujours sous Windows).
   const ctx = new AudioContext();
+  if (ctx.state === "suspended") await ctx.resume();
+  const entree = ctx.createMediaStreamSource(flux);
   const analyseur = Object.assign(ctx.createAnalyser(), { fftSize: 2048 });
-  ctx.createMediaStreamSource(flux).connect(analyseur);
+  const capteur = ctx.createScriptProcessor(4096, 1, 1);
+  const muet = ctx.createGain();
+  muet.gain.value = 0; // le capteur doit être relié à la sortie pour tourner, mais on n'entend rien
+  entree.connect(analyseur);
+  entree.connect(capteur);
+  capteur.connect(muet);
+  muet.connect(ctx.destination);
   Object.assign(enreg, {
-    actif: true, rec, flux, ctx, analyseur, morceaux: [], type: rec.mimeType || type,
+    actif: true, flux, ctx, analyseur, capteur, morceaux: [], taux: ctx.sampleRate,
     id: etat.courant.id, t: Piste.curseur, debut: performance.now(),
   });
-  rec.ondataavailable = (e) => e.data.size && enreg.morceaux.push(e.data);
-  rec.onstop = finirEnregistrement;
-  rec.start(250);
+  capteur.onaudioprocess = (e) => {
+    if (enreg.actif) enreg.morceaux.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  };
   $("t-enregistrer").classList.add("actif");
   $("badge-ecoute").textContent = "● ENREGISTREMENT";
   $("badge-ecoute").classList.add("rouge");
@@ -744,23 +758,29 @@ async function basculerEnregistrement() {
 function arreterEnregistrement() {
   if (!enreg.actif) return;
   enreg.actif = false;
-  try { enreg.rec.stop(); } catch {}
+  enreg.capteur.onaudioprocess = null;
+  enreg.capteur.disconnect();
   enreg.flux.getTracks().forEach((t) => t.stop());
   enreg.ctx.close();
   $("t-enregistrer").classList.remove("actif");
   $("badge-ecoute").hidden = true;
   $("badge-ecoute").classList.remove("rouge");
   dessinerVumetre(0);
+  finirEnregistrement();
 }
 
 async function finirEnregistrement() {
-  const blob = new Blob(enreg.morceaux, { type: enreg.type || "audio/webm" });
   Piste.definirEnregistrement(null);
   majTransport();
-  if (blob.size < 2000 || etat.courant?.id !== enreg.id) return toast("Prise trop courte : rien n'a été gardé.");
+  const n = enreg.morceaux.reduce((s, m) => s + m.length, 0);
+  if (n < enreg.taux * 0.2 || etat.courant?.id !== enreg.id) return toast("Prise trop courte : rien n'a été gardé.");
+  const pcm = new Float32Array(n);
+  let pos = 0;
+  for (const m of enreg.morceaux) { pcm.set(m, pos); pos += m.length; }
+  enreg.morceaux = [];
   try {
-    const octets = new Uint8Array(await blob.arrayBuffer());
-    const nom = await invoke("enregistrer_prise", { id: enreg.id, octets: Array.from(octets), extension: /ogg/.test(enreg.type) ? "ogg" : "webm" });
+    const octets = Moteur.wav(pcm, enreg.taux);
+    const nom = await invoke("enregistrer_prise", { id: enreg.id, octets: Array.from(octets), extension: "wav" });
     const duree = await Moteur.ajouterSource(nom, octets.buffer);
     Piste.ajouterClip({ src: nom, t: enreg.t, de: 0, a: Math.round(duree * 10000) / 10000 });
     const ed = etat.courant.edition;
