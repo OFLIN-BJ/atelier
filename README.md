@@ -33,17 +33,18 @@ débruitage, volume égalisé, export en `.ogg` Opus. Sinon il découpe lui-mêm
 1. Lancer une vidéo, appuyer sur **Alt+Maj+G** (ou cliquer sur l'icône) au début du passage, puis à la fin.
    Si ce raccourci est déjà pris par une autre extension, Chrome ne l'attribue pas : la fenêtre de
    l'extension le signale, et le lien « En choisir un » ouvre `chrome://extensions/shortcuts`.
-2. L'extrait apparaît dans l'Atelier, sur une **piste** : la forme d'onde montre directement le
-   résultat. Glisser pour sélectionner, clic pour placer le curseur, **clic droit** pour agir :
-   insérer un blanc (0,25 / 0,5 / 1 s), supprimer la sélection (**Suppr**), garder seulement la sélection,
-   annuler / rétablir (**Ctrl+Z / Ctrl+Y**), revenir à l'original. Un blanc ajouté se voit sur la piste,
-   une partie supprimée disparaît. L'enregistrement d'origine n'est jamais modifié.
-   Les réglages sont rangés en onglets :
-   - **Lecture** : écouter (**Espace**), vitesse d'écoute 0,5× / 0,75× (écoute seulement), dupliquer ;
-   - **Édition** : montage, blancs, fondus, volume (dB), **vitesse du fichier exporté** (0,5× à 1,5×,
-     la voix garde sa hauteur) ;
-   - **Nettoyage** : débruitage, volume égalisé (ffmpeg) ;
-   - **Sortie** : forme d'onde et écoute du son final, lecteur de Windows, son exporté.
+2. L'extrait apparaît dans l'Atelier, sur une **piste de montage** façon BandLab. **Ce que tu entends
+   est exactement ce qui sort** : l'écoute et l'export passent par le même moteur.
+   - **Clips** : `D` divise au curseur, `C` / `X` / `V` copient, coupent, collent, `Suppr` supprime
+     (laisse un blanc), `Maj+Suppr` supprime et resserre, `Ctrl+D` duplique. On déplace un clip par son
+     en-tête, on le rogne par ses bords, on règle ses fondus avec les poignées rondes. L'aimant colle
+     aux bords, au curseur et aux marqueurs (`M`). **Clic droit** partout pour le menu.
+   - **Zoom** : `Ctrl`+molette, `+` / `−`, `Z` (sélection), `Maj+Z` (tout). `Alt`+molette : hauteur de l'onde.
+   - **Écoute** : `Espace`, `L` pour boucler la sélection. **`W` maintenu = l'original brut** capturé,
+     au même moment de la phrase ; `Maj+W` = sans les effets.
+   - **Effets** (curseurs) : volume, débruitage et vitesse (ffmpeg), volume égalisé ; gain et fondus par clip.
+   - `?` affiche tous les raccourcis. Annuler / rétablir : `Ctrl+Z` / `Ctrl+Y`.
+   - Thème noir pur ou blanc, fond d'écran au choix et cartes en verre dépoli (Réglages).
 3. Écrire la transcription (palette ɛ ɔ ẹ ọ ɖ et tons), **Découper la transcription** : chaque mot
    est relié à son entrée du dictionnaire quand elle existe. Ajouter la traduction.
 4. **Exporter vers gunble** prépare `data/phrases/<id>.yaml` et `audio/phrases/<id>.ogg`. Le titre de

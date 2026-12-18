@@ -1,4 +1,4 @@
-// app.js — l'interface de l'Atelier.
+// app.js — l'Atelier : relie la fenêtre, la piste, le moteur audio, la transcription et gunble.
 "use strict";
 
 const { invoke } = window.__TAURI__.core;
@@ -7,15 +7,21 @@ const $ = (id) => document.getElementById(id);
 
 const etat = {
   extraits: [],
-  courant: null,       // fiche (meta.json) de l'extrait ouvert
+  courant: null,        // fiche (meta.json) de l'extrait ouvert
   filtre: "tous",
   ffmpeg: { present: false, opus: false },
   minuterie: null,
+  preparation: null,    // promesse de la source traitée en cours de calcul
+  jeton: 0,
+  ecouteW: null,        // "original" | "sans-effets" quand W est maintenu
+  wALance: false,       // la lecture a été lancée par W (elle s'arrête quand on lâche)
+  faders: {},
 };
 
 const LIBELLES = { brouillon: "brouillon", exporte: "exporté", publie: "publié", modifie: "modifié" };
 const CARACTERES = ["ɛ", "ɔ", "ẹ", "ọ", "ɖ", "ŋ", "ɣ", "ʋ", "́", "̀", "̂", "̌", "̃"];
 const NOMS_TONS = { "́": "ton haut ´", "̀": "ton bas `", "̂": "ton descendant ^", "̌": "ton montant ˇ", "̃": "nasale ~" };
+const virgule = (x, d = 1) => Number(x).toFixed(d).replace(".", ",");
 
 // ------------------------------------------------------------------ petits outils
 
@@ -24,7 +30,7 @@ function toast(texte, erreur = false) {
   t.className = "toast" + (erreur ? " erreur" : "");
   t.textContent = texte;
   $("toasts").append(t);
-  setTimeout(() => t.remove(), erreur ? 8000 : 4000);
+  setTimeout(() => t.remove(), erreur ? 8000 : 3500);
 }
 
 function echapper(s) {
@@ -39,18 +45,25 @@ function titreExtrait(m) {
   return s.titre || m.id;
 }
 
+const dansUnChamp = () => {
+  const a = document.activeElement;
+  return a && (["INPUT", "TEXTAREA", "SELECT"].includes(a.tagName) || a.isContentEditable);
+};
+const dialogueOuvert = () => !!document.querySelector("dialog[open]");
+
 // ------------------------------------------------------------------ barre du haut
 
 async function majPastilles() {
   etat.ffmpeg = await invoke("etat_ffmpeg");
   const pf = $("pastille-ffmpeg");
-  pf.textContent = etat.ffmpeg.present ? `ffmpeg ${etat.ffmpeg.version} · mode avancé` : "sans ffmpeg · mode simple";
+  pf.textContent = etat.ffmpeg.present ? `ffmpeg ${etat.ffmpeg.version}` : "sans ffmpeg";
   pf.className = "pastille " + (etat.ffmpeg.present ? "ok" : "ko");
   pf.title = etat.ffmpeg.present
-    ? "Découpe, débruitage et volume faits par ffmpeg, export en .ogg"
-    : "Découpe dans la fenêtre, export en .wav. Installe ffmpeg pour le débruitage et l'.ogg.";
-  $("debruitage").disabled = $("volume").disabled = !etat.ffmpeg.present;
-
+    ? "Débruitage et vitesse préparés par ffmpeg, export en .ogg"
+    : "Montage, volume et fondus marchent. Installe ffmpeg pour le débruitage, la vitesse et l'export en .ogg.";
+  const raison = etat.ffmpeg.present ? "" : "Demande ffmpeg";
+  etat.faders.debruitage?.activer(etat.ffmpeg.present, raison);
+  etat.faders.vitesse?.activer(etat.ffmpeg.present, raison);
   await majPastilleDepot();
   majBoutonPublier();
 }
@@ -60,22 +73,21 @@ async function majPastilleDepot(texte) {
   const p = $("pastille-depot");
   if (!d.git) {
     p.textContent = "git manquant";
-    p.className = "pastille ko";
+    p.className = "pastille ko cliquable";
     p.title = "Installe git (git-scm.com) pour synchroniser et publier.";
   } else if (texte) {
     p.textContent = texte;
-    p.className = "pastille";
+    p.className = "pastille cliquable";
   } else {
-    p.textContent = d.pret ? `gunble · ${d.commit}` : "gunble · pas encore copié";
-    p.className = "pastille " + (d.pret ? "ok" : "ko");
+    p.textContent = d.pret ? `gunble · ${d.commit}` : "gunble · pas copié";
+    p.className = "pastille cliquable " + (d.pret ? "ok" : "ko");
     p.title = "Copie de l'Atelier, remise sur le dernier main de GitHub. Cliquer pour synchroniser.";
   }
   return d;
 }
 
-// Récupère le dernier main de gunble (clone léger la première fois), puis recharge le dictionnaire.
 async function synchroniser() {
-  const d = await majPastilleDepot("gunble · synchronisation…");
+  const d = await majPastilleDepot("gunble · synchro…");
   if (!d.git) return;
   try {
     await invoke("synchroniser");
@@ -88,16 +100,16 @@ async function synchroniser() {
 
 function majBoutonPublier() {
   const n = etat.extraits.filter((m) => m.statut === "exporte").length;
-  $("bouton-publier").textContent = n ? `Publier (${n})` : "Publier";
+  $("bouton-publier").querySelector("span").textContent = n ? `Publier (${n})` : "Publier";
   $("bouton-publier").disabled = !n;
 }
 
 async function chargerDictionnaire() {
   const res = await Dictionnaire.charger(invoke);
   const p = $("pastille-dico");
-  p.textContent = res.n ? `dictionnaire · ${res.n} mots` : "dictionnaire indisponible";
+  p.textContent = res.n ? `dico · ${res.n} mots` : "dico indisponible";
   p.className = "pastille " + (res.n ? "ok" : "ko");
-  p.title = res.source ? `Source : ${res.source}` : "Ni dépôt local, ni connexion";
+  p.title = res.source ? `Dictionnaire · source : ${res.source}` : "Ni dépôt local, ni connexion";
 }
 
 // ------------------------------------------------------------------ liste des extraits
@@ -115,7 +127,9 @@ function afficherListe() {
     (etat.filtre === "a-faire" && (m.statut === "brouillon" || m.statut === "modifie")) ||
     (etat.filtre === "exportes" && (m.statut === "exporte" || m.statut === "publie"));
   ul.innerHTML = "";
-  for (const m of etat.extraits.filter(garder)) {
+  const liste = etat.extraits.filter(garder);
+  $("compte-extraits").textContent = etat.extraits.length ? String(etat.extraits.length) : "";
+  for (const m of liste) {
     const li = document.createElement("li");
     li.dataset.id = m.id;
     if (etat.courant?.id === m.id) li.classList.add("actif");
@@ -124,14 +138,66 @@ function afficherListe() {
     li.innerHTML =
       `<span class="titre">${echapper(titreExtrait(m))}</span>` +
       `<span class="infos"><span>${echapper(s.plateforme || "?")}</span><span>${date}</span>` +
-      `<span>${m.duree_capture ? m.duree_capture + " s" : ""}</span>` +
-      (m.duplique_de ? `<span class="copie" title="Copie d'un autre extrait">⧉</span>` : "") +
+      (m.duplique_de ? `<span title="Copie d'un autre extrait">⧉</span>` : "") +
       `<span class="badge ${m.statut}">${LIBELLES[m.statut] || m.statut}</span></span>`;
     li.onclick = () => ouvrir(m.id);
-    li.oncontextmenu = (e) => ouvrirMenu(e, m.id);
+    li.oncontextmenu = (e) => {
+      e.preventDefault();
+      Controles.Menu.ouvrir(e.clientX, e.clientY, [
+        { libelle: "Ouvrir", action: () => ouvrir(m.id) },
+        { libelle: "Dupliquer (pour une autre partie)", action: () => dupliquer(m.id) },
+        "-",
+        { libelle: "Supprimer", danger: true, action: () => supprimer(m.id) },
+      ]);
+    };
     ul.append(li);
   }
-  if (!ul.children.length) ul.innerHTML = `<li class="discret">Rien ici pour l'instant.</li>`;
+  if (!ul.children.length) ul.innerHTML = `<li class="rien">Rien ici pour l'instant.</li>`;
+}
+
+// ------------------------------------------------------------------ édition : format 2 (clips)
+
+let idClip = 0;
+const nouvelIdClip = () => "c" + Date.now().toString(36) + (idClip++).toString(36);
+
+// Convertit les anciens formats (debut/fin/silences, puis pistes) en clips posés sur la piste.
+function versionDeux(ed, dureeSource) {
+  ed = { ...(ed || {}) };
+  const R = (x) => Math.round(x * 10000) / 10000;
+  const vitesse = ed.vitesse > 0 ? ed.vitesse : 1;
+  let clips = Array.isArray(ed.clips) && ed.clips.length ? ed.clips.map((c) => ({ ...c, id: c.id || nouvelIdClip() })) : null;
+  if (!clips) {
+    let morceaux = Array.isArray(ed.pistes) && ed.pistes.length ? ed.pistes : null;
+    if (!morceaux) {
+      const debut = ed.debut || 0, fin = ed.fin ?? dureeSource;
+      const silences = (ed.silences || []).filter((s) => s.t > debut && s.t < fin).sort((x, y) => x.t - y.t);
+      morceaux = [];
+      let t = debut;
+      for (const s of silences) { morceaux.push({ de: t, a: s.t }, { silence: Math.min(3, s.duree) }); t = s.t; }
+      morceaux.push({ de: t, a: fin });
+    }
+    clips = [];
+    let t = 0;
+    for (const p of morceaux) {
+      if (p.silence != null) { t += p.silence; continue; }
+      const a = Math.min(p.a ?? dureeSource, dureeSource);
+      if (a - p.de < 0.005) continue;
+      clips.push({ id: nouvelIdClip(), t: R(t), de: R(p.de), a: R(a), gain_db: 0, fondu_in: 0, fondu_out: 0 });
+      t += (a - p.de) / vitesse;
+    }
+    if (clips.length) {
+      clips[0].fondu_in = ed.fondu_entree || 0;
+      clips[clips.length - 1].fondu_out = ed.fondu_sortie || 0;
+    }
+  }
+  if (!clips.length) clips = [{ id: nouvelIdClip(), t: 0, de: 0, a: R(dureeSource), gain_db: 0, fondu_in: 0, fondu_out: 0 }];
+  const debruitage = typeof ed.debruitage === "number" ? ed.debruitage : ed.debruitage ? 40 : 0;
+  const normaliser = ed.normaliser ?? !!ed.volume;
+  for (const k of ["pistes", "debut", "fin", "silences", "fondu_entree", "fondu_sortie", "volume"]) delete ed[k];
+  return {
+    ...ed, version: 2, clips, marqueurs: ed.marqueurs || [], vitesse, gain_db: ed.gain_db || 0,
+    normaliser, debruitage, duree_source: R(dureeSource),
+  };
 }
 
 // ------------------------------------------------------------------ fiche d'un extrait
@@ -140,39 +206,80 @@ async function ouvrir(id) {
   await enregistrerMaintenant();
   const m = etat.extraits.find((x) => x.id === id);
   if (!m) return;
+  relacherW();
+  Moteur.arreter();
   etat.courant = structuredClone(m);
+  const jeton = ++etat.jeton;
   $("vide").hidden = true;
   $("fiche").hidden = false;
+  $("dock").classList.remove("inactif");
   afficherListe();
 
   const s = m.source || {};
   $("titre").value = m.titre ?? "";
-  $("titre").placeholder = s.compte ? `@${s.compte}` : s.titre || "Titre de l'extrait (sert à nommer le fichier)";
-  const temps = m.position_debut != null ? ` · vidéo ${Son.fmt(m.position_debut)} → ${Son.fmt(m.position_fin)}` : "";
-  $("source-infos").textContent = ` ${s.plateforme || ""}${temps}`;
+  $("titre").placeholder = s.compte ? `@${s.compte}` : s.titre || "Titre de l'extrait";
+  const temps = m.position_debut != null ? ` · vidéo ${Piste.fmt(m.position_debut, 1)} → ${Piste.fmt(m.position_fin, 1)}` : "";
+  $("source-infos").textContent = `${s.plateforme || "source inconnue"}${temps}`;
   $("source-infos").title = s.titre || "";
   majNomFichier();
   $("source-lien").hidden = !s.url;
-
   remplirFormulaire();
   majApercuYaml();
+
   try {
     const octets = await invoke("audio_extrait", { id });
-    const pistes = await Son.charger(octets, m.type_mime, m.edition);
-    // fiche ancienne (sans montage) ou durée inconnue : on complète et on enregistre
-    if (etat.courant?.id === id) {
-      const ed = etat.courant.edition || {};
-      const ds = Math.round(Son.dureeSource * 1000) / 1000;
-      if (!Array.isArray(ed.pistes) || !ed.pistes.length || Math.abs((ed.duree_source || 0) - ds) > 0.01) {
-        etat.courant.edition = { ...ed, pistes, duree_source: ds };
-        $("enregistre").textContent = "…";
-        enregistrerMaintenant();
-      }
-    }
-    afficherEdition();
+    const dureeSource = await Moteur.chargerOriginal(octets);
+    if (jeton !== etat.jeton) return;
+    const ancienne = etat.courant.edition || {};
+    const ed = versionDeux(ancienne, dureeSource);
+    const aConvertir = ancienne.version !== 2 || Math.abs((ancienne.duree_source || 0) - ed.duree_source) > 0.01;
+    etat.courant.edition = ed;
+    Piste.charger({ clips: ed.clips, marqueurs: ed.marqueurs }, ed.vitesse);
+    Moteur.definirEdition(ed);
+    remplirEffets();
+    majStats();
+    if (aConvertir) { $("enregistre").textContent = "…"; enregistrerMaintenant(); }
+    if (ed.debruitage > 0 || ed.vitesse !== 1) preparerSource();
+    Piste.definirGainVue(Moteur.gainAffiche);
   } catch (e) {
     toast("Impossible de lire ce son : " + e, true);
   }
+}
+
+// La source écoutée ET exportée : débruitée / à la bonne vitesse par ffmpeg (ou l'original sans ffmpeg).
+function preparerSource() {
+  const ed = etat.courant?.edition;
+  if (!ed) return;
+  const id = etat.courant.id, jeton = etat.jeton;
+  const neutre = !(ed.debruitage > 0) && ed.vitesse === 1;
+  if (neutre || !etat.ffmpeg.present) {
+    etat.preparation = Moteur.definirSource(null, null).then(apresSource);
+    return etat.preparation;
+  }
+  $("calcul").hidden = false;
+  $("calcul-texte").textContent = ed.debruitage > 0 ? "Débruitage en cours…" : "Changement de vitesse…";
+  const demande = { d: ed.debruitage, v: ed.vitesse };
+  etat.demande = demande;
+  etat.preparation = (async () => {
+    try {
+      const traite = await invoke("source_traitee", { id, debruitage: demande.d, vitesse: demande.v });
+      const sansEffets = demande.d > 0 && demande.v !== 1 ? await invoke("source_traitee", { id, debruitage: 0, vitesse: demande.v }) : null;
+      if (jeton !== etat.jeton || etat.demande !== demande) return;
+      await Moteur.definirSource(traite, sansEffets);
+      apresSource();
+    } catch (e) {
+      toast("Préparation du son impossible : " + e, true);
+    } finally {
+      if (etat.demande === demande) $("calcul").hidden = true;
+    }
+  })();
+  return etat.preparation;
+}
+
+function apresSource() {
+  Piste.definirGainVue(Moteur.gainAffiche);
+  Piste.dessiner();
+  majStats();
 }
 
 function remplirFormulaire() {
@@ -180,13 +287,6 @@ function remplirFormulaire() {
   for (const c of ["goun", "fr", "fr_literal", "note"]) $(c).value = m[c] || "";
   $("langue").value = m.langue || "gun";
   $("type").value = m.type || "phrase";
-  $("debruitage").checked = !!m.edition?.debruitage;
-  $("volume").checked = !!m.edition?.volume;
-  $("fondu-entree").value = m.edition?.fondu_entree || 0;
-  $("fondu-sortie").value = m.edition?.fondu_sortie || 0;
-  $("gain").value = m.edition?.gain_db || 0;
-  $("vitesse-fichier").value = m.edition?.vitesse || 1;
-  afficherEdition();
   afficherStatut();
   afficherMots();
 }
@@ -194,10 +294,22 @@ function remplirFormulaire() {
 function afficherStatut() {
   const st = etat.courant.statut;
   $("statut").textContent = LIBELLES[st] || st;
-  $("statut").className = "statut " + st;
   const exp = etat.courant.export;
-  $("exporter").textContent = exp ? "Réexporter vers gunble" : "Exporter vers gunble";
+  $("exporter").querySelector("span").textContent = exp ? "Réexporter" : "Exporter vers gunble";
   $("exporter").title = exp ? `Déjà exporté : ${exp.yaml}` : "";
+}
+
+function majStats() {
+  const ed = etat.courant?.edition;
+  if (!ed) return;
+  const d = Piste.duree;
+  $("stat-duree").textContent = `${virgule(d)} s`;
+  const morceaux = [`original ${virgule(Moteur.dureeOriginal)} s`, `${Piste.nbClips} clip${Piste.nbClips > 1 ? "s" : ""}`];
+  if (ed.vitesse !== 1) morceaux.push(`vitesse ${virgule(ed.vitesse, 2)}×`);
+  $("stat-detail").textContent = morceaux.join(" · ");
+  $("t-total").textContent = "/ " + Piste.fmt(d);
+  $("t-annuler").disabled = !Piste.peutAnnuler;
+  $("t-retablir").disabled = !Piste.peutRetablir;
 }
 
 async function majApercuYaml() {
@@ -210,15 +322,11 @@ async function majApercuYaml() {
     pre.textContent = `Pas encore de fichier : ${e}.`;
     pre.classList.add("vide");
   }
-  const exp = etat.courant.export;
-  $("ouvrir-export").title = exp ? `Ouvre ${exp.yaml}` : "Ouvre le dossier des exports";
 }
 
 async function majNomFichier() {
   if (!etat.courant) return;
-  try {
-    $("nom-fichier").textContent = (await invoke("nom_export", { meta: etat.courant })) + ".yaml";
-  } catch {}
+  try { $("nom-fichier").textContent = (await invoke("nom_export", { meta: etat.courant })) + ".yaml"; } catch {}
 }
 
 function lireFormulaire() {
@@ -227,16 +335,6 @@ function lireFormulaire() {
   for (const c of ["goun", "fr", "fr_literal", "note"]) m[c] = $(c).value;
   m.langue = $("langue").value;
   m.type = $("type").value;
-  m.edition = {
-    ...m.edition,
-    debruitage: $("debruitage").checked,
-    volume: $("volume").checked,
-    fondu_entree: Math.max(0, parseFloat($("fondu-entree").value) || 0),
-    fondu_sortie: Math.max(0, parseFloat($("fondu-sortie").value) || 0),
-    gain_db: parseFloat($("gain").value) || 0,
-    vitesse: parseFloat($("vitesse-fichier").value) || 1,
-  };
-  afficherEdition();
 }
 
 // Enregistrement automatique, un instant après la dernière modification.
@@ -260,12 +358,11 @@ async function enregistrerMaintenant() {
       etat.courant.statut = m.statut;
       afficherStatut();
     }
-    $("enregistre").textContent = "enregistré ✓";
+    $("enregistre").textContent = "Enregistré ✓";
     afficherListe();
     majBoutonPublier();
     majApercuYaml();
-    // Déjà exporté et modifié depuis : on réécrit le fichier tout de suite
-    if ($("maj-auto").checked && etat.courant?.id === m.id && m.export && m.statut === "modifie" && (m.goun || "").trim()) {
+    if (etat.majAuto?.valeur && etat.courant?.id === m.id && m.export && m.statut === "modifie" && (m.goun || "").trim()) {
       exporterFichier(true);
     }
   } catch (e) {
@@ -274,77 +371,226 @@ async function enregistrerMaintenant() {
   }
 }
 
-// ------------------------------------------------------------------ édition audio
+// ------------------------------------------------------------------ montage
 
-function afficherEdition() {
-  const ed = etat.courant?.edition || {};
-  const g = parseFloat(ed.gain_db) || 0;
-  $("gain-valeur").textContent = `${g > 0 ? "+" : ""}${g} dB`;
-  const v = parseFloat(ed.vitesse) || 1;
-  $("vitesse-fichier-valeur").textContent = `${String(v).replace(".", ",")}×`;
-  const total = Son.duree / v;
-  $("duree-finale").textContent = Son.duree
-    ? `durée finale ${total.toFixed(1)} s${v !== 1 ? ` (vitesse ${String(v).replace(".", ",")}×)` : ""}`
-    : "";
-  Son.definirDecor(ed);
-  resultatSiVisible();
-}
-
-// Le montage a changé sur la piste
-function surMontage(pistes) {
-  if (!etat.courant) return;
-  etat.courant.edition = { ...etat.courant.edition, pistes, debut: 0, fin: null, silences: [] };
+function surMontage({ clips, marqueurs }) {
+  if (!etat.courant?.edition) return;
+  Object.assign(etat.courant.edition, { clips, marqueurs });
+  Moteur.definirEdition(etat.courant.edition);
+  Piste.definirGainVue(Moteur.gainAffiche);
+  majStats();
   modifie();
 }
 
-function ajouterSilence(duree) {
-  if (!etat.courant) return;
-  const d = Math.min(3, Math.max(0.05, parseFloat(duree ?? $("silence-duree").value) || 0.5));
-  $("silence-duree").value = d;
-  Son.insererSilence(Son.curseur, d);
+// Faders des effets (volume, débruitage, vitesse) + normalisation
+function construireEffets() {
+  const zone = $("faders-effets");
+  const ed = () => etat.courant?.edition;
+  etat.faders.gain = Controles.Fader({
+    libelle: "Volume", min: -12, max: 12, pas: 0.5, valeur: 0, defaut: 0,
+    format: (v) => `${v > 0 ? "+" : ""}${virgule(v)} dB`,
+    aide: "Volume général du résultat",
+    surChange: (v, fini) => {
+      if (!ed()) return;
+      ed().gain_db = v;
+      Moteur.definirVolume(v);
+      Piste.definirGainVue(Moteur.gainAffiche);
+      if (fini) modifie();
+    },
+  });
+  etat.faders.debruitage = Controles.Fader({
+    libelle: "Débruitage", min: 0, max: 100, pas: 5, valeur: 0, defaut: 0,
+    format: (v) => (v ? `${v} %` : "off"),
+    aide: "Réduit le souffle et le bruit de fond (ffmpeg). Tu entends le résultat dès que tu lâches.",
+    surChange: (v, fini) => {
+      if (!ed() || !fini || ed().debruitage === v) return;
+      ed().debruitage = v;
+      preparerSource();
+      modifie();
+    },
+  });
+  etat.faders.vitesse = Controles.Fader({
+    libelle: "Vitesse", min: 0.5, max: 1.5, pas: 0.05, valeur: 1, defaut: 1,
+    format: (v) => `${virgule(v, 2)}×`,
+    aide: "Vitesse du résultat (la voix garde sa hauteur). Écoute et export identiques.",
+    surChange: (v, fini) => {
+      if (!ed() || !fini || Math.abs(ed().vitesse - v) < 1e-6) return;
+      ed().vitesse = v;
+      Piste.definirVitesse(v);
+      preparerSource();
+      modifie();
+    },
+  });
+  etat.normaliser = Controles.Interrupteur({
+    libelle: "Volume égalisé",
+    aide: "Amène la voix à un niveau standard (−18 LUFS), sans saturer",
+    surChange: (v) => {
+      if (!ed()) return;
+      ed().normaliser = v;
+      Moteur.definirEdition(ed());
+      Piste.definirGainVue(Moteur.gainAffiche);
+      modifie();
+    },
+  });
+  const sep = Object.assign(document.createElement("div"), { className: "separateur-v" });
+  const col = Object.assign(document.createElement("div"), { className: "colonne-interrupteurs" });
+  col.append(etat.normaliser.el);
+  const note = Object.assign(document.createElement("p"), { className: "vide-petit" });
+  note.textContent = "Tout ce que tu règles ici s'entend tout de suite, et part tel quel à l'export.";
+  col.append(note);
+  zone.append(etat.faders.gain.el, etat.faders.debruitage.el, etat.faders.vitesse.el, sep, col);
 }
 
-function ouvrirMenuOnde(e, infos) {
-  const menu = $("menu-onde");
-  menu.querySelectorAll("[data-sel]").forEach((b) => (b.disabled = !infos.selection));
-  menu.querySelector('[data-action="annuler"]').disabled = !infos.annuler;
-  menu.querySelector('[data-action="retablir"]').disabled = !infos.retablir;
-  menu.hidden = false;
-  menu.style.left = Math.min(e.clientX, innerWidth - menu.offsetWidth - 8) + "px";
-  menu.style.top = Math.min(e.clientY, innerHeight - menu.offsetHeight - 8) + "px";
+function remplirEffets() {
+  const ed = etat.courant.edition;
+  etat.faders.gain.valeur = ed.gain_db || 0;
+  etat.faders.debruitage.valeur = ed.debruitage || 0;
+  etat.faders.vitesse.valeur = ed.vitesse || 1;
+  etat.normaliser.valeur = !!ed.normaliser;
 }
 
-// Rendu du son final (ffmpeg s'il est là, sinon dans la fenêtre) + sa forme d'onde dans l'onglet Sortie.
-async function rendreResultat() {
-  if (!etat.courant) return null;
-  lireFormulaire();
-  try {
-    const r = etat.ffmpeg.opus
-      ? { octets: await invoke("apercu_traite", { id: etat.courant.id, meta: etat.courant }), type: "audio/ogg" }
-      : { octets: (await Son.rendreWav(etat.courant.edition)).buffer, type: "audio/wav" };
-    const duree = await Son.dessinerResultat($("onde-resultat"), r.octets);
-    $("resultat-info").innerHTML = `<span>résultat final : ${duree.toFixed(2)} s</span><span>c'est ce son-là qui sera exporté</span>`;
-    return r;
-  } catch (e) {
-    toast("Rendu impossible : " + e, true);
-    return null;
+// Réglages du clip choisi
+function surSelection({ clip, nb }) {
+  const zone = $("faders-clip");
+  zone.innerHTML = "";
+  $("clip-vide").hidden = !!clip;
+  $("clip-titre").textContent = clip ? "Clip choisi" : nb > 1 ? `${nb} clips choisis` : "Clip";
+  $("clip-sous").textContent = clip ? `${virgule(clip.duree, 2)} s · ${Piste.fmt(clip.de, 2)} → ${Piste.fmt(clip.a, 2)} de l'original` : "";
+  if (!clip) { majStats(); return; }
+  const f = (libelle, champ, min, max, pas, defaut, format) =>
+    Controles.Fader({ libelle, min, max, pas, valeur: clip[champ] || 0, defaut, format, surChange: (v, fini) => Piste.reglerClip(clip.id, champ, v, fini) });
+  zone.append(
+    f("Gain", "gain_db", -24, 12, 0.5, 0, (v) => `${v > 0 ? "+" : ""}${virgule(v)} dB`).el,
+    f("Fondu d'entrée", "fondu_in", 0, Math.max(0.05, clip.duree - (clip.fondu_out || 0)), 0.01, 0, (v) => `${virgule(v, 2)} s`).el,
+    f("Fondu de sortie", "fondu_out", 0, Math.max(0.05, clip.duree - (clip.fondu_in || 0)), 0.01, 0, (v) => `${virgule(v, 2)} s`).el,
+  );
+  majStats();
+}
+
+// ------------------------------------------------------------------ écoute
+
+function lecturePause() {
+  if (!Moteur.pret || !etat.courant) return;
+  if (Moteur.enLecture) {
+    const p = Moteur.arreter();
+    if (p != null) Piste.curseur = p;
+    majTransport();
+    Piste.dessiner();
+    return;
+  }
+  const sel = Piste.selection, c = Piste.curseur;
+  if (sel && Piste.boucle) Moteur.lire(c >= sel.a && c < sel.b ? c : sel.a, null, sel);
+  else if (sel) Moteur.lire(c >= sel.a && c < sel.b - 0.01 ? c : sel.a, sel.b);
+  else Moteur.lire(c >= Piste.duree - 0.01 ? 0 : c);
+  animer();
+}
+
+function stop() {
+  relacherW();
+  Moteur.arreter();
+  majTransport();
+  Piste.dessiner();
+}
+
+function basculerBoucle() {
+  Piste.boucle = !Piste.boucle;
+  $("t-boucle").classList.toggle("allume", Piste.boucle);
+  if (Moteur.enLecture && Moteur.mode === "traite") {
+    const sel = Piste.selection;
+    const p = Moteur.arreter();
+    if (Piste.boucle && sel) Moteur.lire(p >= sel.a && p < sel.b ? p : sel.a, null, sel);
+    else Moteur.lire(p, sel && !Piste.boucle ? sel.b : null);
+    animer();
+  }
+  if (Piste.boucle && !Piste.selection) toast("Sélectionne une plage sur la piste : la boucle la rejouera.");
+}
+
+let animation = null;
+function animer() {
+  majTransport();
+  if (animation) return;
+  const pas = () => {
+    const p = Moteur.position;
+    if (p != null) {
+      Piste.suivre(p);
+      $("t-temps").textContent = Piste.fmt(p);
+    }
+    Piste.dessiner();
+    dessinerVumetre(Moteur.niveau());
+    if (Moteur.enLecture) animation = requestAnimationFrame(pas);
+    else { animation = null; finLecture(); }
+  };
+  animation = requestAnimationFrame(pas);
+}
+
+function finLecture() {
+  majTransport();
+  dessinerVumetre(0);
+  $("t-temps").textContent = Piste.fmt(Piste.curseur);
+  Piste.dessiner();
+}
+
+function majTransport() {
+  const enCours = Moteur.enLecture;
+  $("t-lecture").innerHTML = Icones.svg(enCours ? "pause" : "lecture");
+  if (!enCours) $("t-temps").textContent = Piste.fmt(Piste.curseur);
+}
+
+// W maintenu : original brut ; Maj+W : sans effets
+function appuyerW(sansEffets) {
+  if (!Moteur.pret || etat.ecouteW) return;
+  if (sansEffets) {
+    etat.wALance = !Moteur.enLecture;
+    if (etat.wALance) Moteur.lire(Piste.curseur);
+    Moteur.basculerSansEffets(true);
+    etat.ecouteW = "sans-effets";
+    $("badge-ecoute").textContent = "SANS EFFETS";
+  } else {
+    Moteur.basculerOriginal(true, Piste.curseur);
+    etat.ecouteW = "original";
+    $("badge-ecoute").textContent = "ORIGINAL";
+  }
+  $("badge-ecoute").hidden = false;
+  $("t-original").classList.add("actif");
+  animer();
+}
+
+function relacherW() {
+  if (!etat.ecouteW) return;
+  if (etat.ecouteW === "sans-effets") {
+    Moteur.basculerSansEffets(false);
+    if (etat.wALance) Moteur.arreter();
+  } else {
+    Moteur.basculerOriginal(false);
+  }
+  etat.ecouteW = null;
+  etat.wALance = false;
+  $("badge-ecoute").hidden = true;
+  $("t-original").classList.remove("actif");
+  if (Moteur.enLecture) animer();
+  else finLecture();
+}
+
+function dessinerVumetre(niveau) {
+  const c = $("vumetre");
+  const dpr = window.devicePixelRatio || 1;
+  const l = c.clientWidth, h = c.clientHeight;
+  if (c.width !== l * dpr) { c.width = l * dpr; c.height = h * dpr; }
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, l, h);
+  const s = getComputedStyle(document.documentElement);
+  const n = 28, w = l / n;
+  const db = niveau > 0 ? 20 * Math.log10(niveau) : -60;
+  const allumes = Math.round(Controles.borne((db + 48) / 48, 0, 1) * n);
+  for (let i = 0; i < n; i++) {
+    const dbi = -48 + (i / n) * 48;
+    g.fillStyle = i < allumes ? (dbi > -2 ? s.getPropertyValue("--rouge") : dbi > -9 ? s.getPropertyValue("--orange") : s.getPropertyValue("--accent")) : s.getPropertyValue("--champ");
+    g.beginPath();
+    g.roundRect(i * w + 1, 4, w - 2.5, h - 8, 2);
+    g.fill();
   }
 }
-
-// Onglet Sortie ouvert : le résultat se redessine après chaque modification
-let minuterieResultat = null;
-function resultatSiVisible() {
-  if (document.querySelector('[data-panneau="sortie"]').hidden) return;
-  clearTimeout(minuterieResultat);
-  minuterieResultat = setTimeout(rendreResultat, 600);
-}
-
-// Le rendu WAV fait dans la fenêtre (sans ffmpeg) suit les mêmes réglages
-const wavSiBesoin = async () => {
-  if (etat.ffmpeg.opus) return null;
-  if ((etat.courant.edition?.vitesse || 1) !== 1) toast("Sans ffmpeg, la vitesse du fichier n'est pas appliquée.", true);
-  return Array.from(await Son.rendreWav(etat.courant.edition));
-};
 
 // ------------------------------------------------------------------ mots et dictionnaire
 
@@ -371,14 +617,12 @@ function afficherMots() {
     const candidats = Dictionnaire.pourForme(seg.form);
     const options = [`<option value="">— aucune —</option>`]
       .concat(candidats.map((e) => `<option value="${echapper(e.id)}">${echapper(e.mot)} · ${echapper(Dictionnaire.sensFr(e).slice(0, 60))}</option>`));
-    if (seg.entry && !candidats.some((e) => e.id === seg.entry)) {
-      options.push(`<option value="${echapper(seg.entry)}">${echapper(seg.entry)}</option>`);
-    }
+    if (seg.entry && !candidats.some((e) => e.id === seg.entry)) options.push(`<option value="${echapper(seg.entry)}">${echapper(seg.entry)}</option>`);
     tr.innerHTML =
       `<td><input data-champ="form" value="${echapper(seg.form)}"></td>` +
-      `<td><select data-champ="entry" style="width:100%">${options.join("")}</select></td>` +
+      `<td><select data-champ="entry">${options.join("")}</select></td>` +
       `<td><input data-champ="gloss_fr" value="${echapper(seg.gloss_fr || "")}" placeholder="sens ici"></td>` +
-      `<td><button title="Retirer">×</button></td>`;
+      `<td><button title="Retirer">${Icones.svg("fermer")}</button></td>`;
     tr.querySelector("select").value = seg.entry || "";
     tr.querySelectorAll("[data-champ]").forEach((el) => {
       el.oninput = el.onchange = () => {
@@ -404,10 +648,11 @@ function rechercher() {
   const ul = $("resultats");
   const q = $("recherche").value;
   ul.innerHTML = "";
+  $("resultats-pop").hidden = !q.trim();
   if (!q.trim()) return;
   const res = Dictionnaire.chercher(q);
   if (!res.length) {
-    ul.innerHTML = `<li class="discret">Aucun mot trouvé. S'il manque, c'est peut-être une entrée à ajouter au dictionnaire.</li>`;
+    ul.innerHTML = `<li class="vide">Aucun mot trouvé. S'il manque, c'est peut-être une entrée à ajouter au dictionnaire.</li>`;
     return;
   }
   for (const e of res) {
@@ -418,8 +663,10 @@ function rechercher() {
       `<span class="mot">${echapper(e.mot)}</span><span class="cat">${echapper(e.categorie || "")}</span>` +
       `<div class="sens">${echapper(Dictionnaire.sensFr(e))}</div>` +
       (exemple ? `<div class="exemple">${echapper(exemple.gun)}</div>` : "");
-    li.querySelector("button").onclick = () => {
-      if (!etat.courant) return;
+    li.querySelector("button").onmousedown = (ev) => {
+      ev.preventDefault();
+      if (!etat.courant) return toast("Ouvre d'abord un extrait.");
+      changerDock("transcription");
       inserer($("goun"), ($("goun").value && !/\s$/.test($("goun").value) ? " " : "") + e.mot);
     };
     ul.append(li);
@@ -436,22 +683,31 @@ function inserer(champ, texte) {
 
 // ------------------------------------------------------------------ export et publication
 
+// Le son exporté = le rendu du moteur, exactement ce qu'on entend.
+async function sonRendu() {
+  if (etat.preparation) await etat.preparation;
+  return Array.from(await Moteur.rendreWav());
+}
+
 async function exporter() {
   if (!etat.courant) return;
   lireFormulaire();
   $("enregistre").textContent = "…";
   await enregistrerMaintenant();
-  if (!etat.courant.goun.trim()) return toast("Écris d'abord la transcription.", true);
+  if (!etat.courant.goun.trim()) {
+    changerDock("transcription");
+    $("goun").focus();
+    return toast("Écris d'abord la transcription.", true);
+  }
   await exporterFichier(false);
 }
 
-// silencieux = mise à jour auto : pas de message si tout va bien
 async function exporterFichier(silencieux) {
   if (etat.exportEnCours) return;
   etat.exportEnCours = true;
   $("exporter").disabled = true;
   try {
-    const audioWav = await wavSiBesoin();
+    const audioWav = await sonRendu();
     const m = await invoke("exporter_extrait", { id: etat.courant.id, audioWav });
     if (etat.courant?.id === m.id) Object.assign(etat.courant, { statut: m.statut, export: m.export });
     const i = etat.extraits.findIndex((x) => x.id === m.id);
@@ -460,7 +716,7 @@ async function exporterFichier(silencieux) {
     afficherListe();
     majBoutonPublier();
     majApercuYaml();
-    if (silencieux) $("enregistre").textContent = "enregistré ✓ · fichier mis à jour";
+    if (silencieux) $("enregistre").textContent = "Enregistré ✓ · fichier exporté mis à jour";
     else toast(`Exporté : ${m.export.yaml}`);
   } catch (e) {
     toast("Export impossible : " + e, true);
@@ -476,7 +732,7 @@ async function publier() {
   toast("Publication en cours…");
   try {
     const r = await invoke("publier");
-    toast(`Branche ${r.branche} poussée depuis le dernier main (${r.fichiers} fichiers). La page de PR s'ouvre : relis, puis fusionne sur GitHub.`);
+    toast(`Branche ${r.branche} poussée (${r.fichiers} fichiers). La page de PR s'ouvre : relis, puis fusionne sur GitHub.`);
     await chargerListe();
     if (etat.courant) {
       const m = etat.extraits.find((x) => x.id === etat.courant.id);
@@ -497,10 +753,12 @@ async function supprimer(id = etat.courant?.id) {
   try {
     await invoke("supprimer_extrait", { id });
     if (etat.courant?.id === id) {
-      Son.arreter();
+      Moteur.arreter();
       etat.courant = null;
+      etat.jeton++;
       $("fiche").hidden = true;
       $("vide").hidden = false;
+      $("dock").classList.add("inactif");
     }
     await chargerListe();
   } catch (e) {
@@ -508,7 +766,6 @@ async function supprimer(id = etat.courant?.id) {
   }
 }
 
-// Copie de l'enregistrement complet, pour en transcrire une autre partie.
 async function dupliquer(id = etat.courant?.id) {
   if (!id) return;
   await enregistrerMaintenant();
@@ -516,29 +773,22 @@ async function dupliquer(id = etat.courant?.id) {
     const copie = await invoke("dupliquer_extrait", { id });
     await chargerListe();
     await ouvrir(copie.id);
-    toast("Copie créée : sélectionne une autre partie sur la forme d'onde.");
+    toast("Copie créée : monte une autre partie de l'enregistrement.");
   } catch (e) {
     toast("Duplication impossible : " + e, true);
   }
 }
 
-function ouvrirMenu(e, id) {
-  e.preventDefault();
-  const menu = $("menu");
-  menu.dataset.id = id;
-  menu.hidden = false;
-  const l = menu.offsetWidth, h = menu.offsetHeight;
-  menu.style.left = Math.min(e.clientX, innerWidth - l - 8) + "px";
-  menu.style.top = Math.min(e.clientY, innerHeight - h - 8) + "px";
-}
-
 // ------------------------------------------------------------------ réglages
 
+let segTheme, segVerre;
 async function ouvrirReglages() {
   const r = await invoke("lire_reglages");
   $("r-depot").value = r.depot_url || "";
   $("r-contributeur").value = r.contributeur || "";
   $("r-ffmpeg").value = r.ffmpeg || "";
+  segTheme.valeur = Fenetre.theme;
+  segVerre.valeur = Fenetre.verre;
   $("reglages").showModal();
 }
 
@@ -557,112 +807,148 @@ async function enregistrerReglages(e) {
   }
 }
 
+function majIconeTheme() {
+  $("r-theme").innerHTML = Icones.svg(Fenetre.themeEffectif === "sombre" ? "soleil" : "lune");
+}
+
+// ------------------------------------------------------------------ dock
+
+function changerDock(nom) {
+  document.querySelectorAll(".dock button").forEach((b) => b.classList.toggle("actif", b.dataset.dock === nom));
+  document.querySelectorAll("[data-panneau]").forEach((p) => (p.hidden = p.dataset.panneau !== nom));
+  Fenetre.memoire.ecrire("dock", nom);
+}
+
+// ------------------------------------------------------------------ clavier
+
+function clavier(e) {
+  const ctrl = e.ctrlKey || e.metaKey;
+  const k = e.key.toLowerCase();
+  // valables partout, même dans un champ
+  if (ctrl && k === "k") { e.preventDefault(); $("recherche").focus(); $("recherche").select(); return; }
+  if (ctrl && k === "t") { e.preventDefault(); Fenetre.basculerTheme(); return; }
+  if (dialogueOuvert() || dansUnChamp()) return;
+  if (e.key === "?") { e.preventDefault(); $("aide").showModal(); return; }
+  if (!etat.courant || !Moteur.pret) return;
+
+  if (k === "w" && !ctrl) { e.preventDefault(); if (!e.repeat) appuyerW(e.shiftKey); return; }
+  if (e.code === "Space") { e.preventDefault(); if (!e.repeat) lecturePause(); return; }
+  if (e.repeat && !["arrowleft", "arrowright", "+", "-", "=", "z", "y"].includes(k)) return;
+
+  const fait = (() => {
+    if (ctrl) {
+      if (k === "z" && !e.shiftKey) return Piste.annuler(), true;
+      if (k === "y" || (k === "z" && e.shiftKey)) return Piste.retablir(), true;
+      if (k === "a") return Piste.toutSelectionner(), true;
+      if (k === "d") return Piste.dupliquer() || toast("Choisis d'abord un clip."), true;
+      if (k === "c") return Piste.copier() ? toast("Copié.") : toast("Choisis un clip ou une plage."), true;
+      if (k === "x") return Piste.couper() || toast("Choisis un clip ou une plage."), true;
+      if (k === "v") return Piste.coller() || toast("Rien à coller."), true;
+      return false;
+    }
+    switch (k) {
+      case "d": case "s": return Piste.diviser() || toast("Place le curseur sur un clip pour le diviser."), true;
+      case "c": return Piste.copier() ? toast("Copié.") : toast("Choisis un clip ou une plage."), true;
+      case "x": return Piste.couper() || toast("Choisis un clip ou une plage."), true;
+      case "v": return Piste.coller() || toast("Rien à coller."), true;
+      case "delete": case "backspace": return (e.shiftKey ? Piste.supprimerResserrer() : Piste.supprimer()), true;
+      case "m": return Piste.marqueur(), true;
+      case "l": return basculerBoucle(), true;
+      case "z": return e.shiftKey ? Piste.ajuster() : Piste.zoomSelection() || Piste.zoomer(2), true;
+      case "+": case "=": return Piste.zoomer(1.5), true;
+      case "-": case "_": return Piste.zoomer(1 / 1.5), true;
+      case "escape": return Piste.deselectionner(), true;
+      case "home": return allerA(0), true;
+      case "end": return allerA(Piste.duree), true;
+      case "arrowleft": return allerA(Piste.curseur - (e.shiftKey ? 1 : 0.1)), true;
+      case "arrowright": return allerA(Piste.curseur + (e.shiftKey ? 1 : 0.1)), true;
+    }
+    return false;
+  })();
+  if (fait) e.preventDefault();
+}
+
+function allerA(t) {
+  Piste.curseur = Math.max(0, t);
+  Piste.suivre(Piste.curseur);
+  if (Moteur.enLecture && Moteur.mode === "traite") { Moteur.lire(Piste.curseur); animer(); }
+  majTransport();
+  Piste.dessiner();
+}
+
 // ------------------------------------------------------------------ démarrage
 
 function brancher() {
-  Son.init($("onde"), $("onde-temps"), {
-    surEdition: surMontage,
-    surCurseur: (t) => { $("curseur").textContent = Son.fmt(t); },
-    surMenu: ouvrirMenuOnde,
-  });
-  const vitesse = () => parseFloat($("vitesse").value);
-  $("lire-selection").onclick = () => Son.lireSelection(vitesse());
-  $("lire-tout").onclick = () => Son.lireTout(vitesse());
-  $("stop").onclick = () => Son.arreter();
-  $("supprimer-selection").onclick = () => Son.supprimerSelection();
-  $("garder-selection").onclick = () => Son.garderSelection();
-  $("annuler").onclick = () => Son.annuler();
-  $("retablir").onclick = () => Son.retablir();
-  $("reinitialiser").onclick = () => Son.reinitialiser();
-  $("vitesse-zero").onclick = () => { $("vitesse-fichier").value = 1; modifie(); };
-  $("vitesse-fichier").addEventListener("input", modifie);
-  for (const b of $("menu-onde").querySelectorAll("button")) {
-    b.onclick = () => {
-      $("menu-onde").hidden = true;
-      if (b.dataset.blanc) return ajouterSilence(b.dataset.blanc);
-      ({
-        ecouter: () => Son.lireSelection(vitesse()),
-        supprimer: () => Son.supprimerSelection(),
-        garder: () => Son.garderSelection(),
-        annuler: () => Son.annuler(),
-        retablir: () => Son.retablir(),
-        original: () => Son.reinitialiser(),
-      })[b.dataset.action]?.();
-    };
-  }
-  $("ecouter-traite").onclick = async () => {
-    const r = await rendreResultat();
-    if (r) Son.lireBlob(r.octets, r.type, vitesse());
-  };
-  $("ouvrir-lecteur").onclick = async () => {
-    lireFormulaire();
-    try {
-      await invoke("ouvrir_dans_lecteur", { id: etat.courant.id, meta: etat.courant, audioWav: await wavSiBesoin() });
-    } catch (e) {
-      toast("Impossible d'ouvrir le lecteur : " + e, true);
-    }
-  };
-  $("ouvrir-son-exporte").onclick = () =>
-    invoke("ouvrir_son_exporte", { id: etat.courant.id }).catch((e) => toast(String(e), true));
-  $("ajouter-silence").onclick = () => ajouterSilence();
-  $("gain-zero").onclick = () => { $("gain").value = 0; modifie(); };
-  for (const c of ["fondu-entree", "fondu-sortie", "gain"]) $(c).addEventListener("input", modifie);
-  for (const o of document.querySelectorAll(".onglet")) {
-    o.onclick = () => {
-      document.querySelectorAll(".onglet").forEach((x) => x.classList.toggle("actif", x === o));
-      document.querySelectorAll(".panneau-onglet").forEach((p) => (p.hidden = p.dataset.panneau !== o.dataset.onglet));
-      if (o.dataset.onglet === "sortie") rendreResultat();
-    };
-  }
+  Icones.remplacer();
+  Fenetre.brancher();
+  Fenetre.surTheme(() => { Piste.lireCouleurs(); majIconeTheme(); dessinerVumetre(0); });
+  majIconeTheme();
 
+  Piste.init($("piste"), $("defilement"), $("defil-pouce"), {
+    surEdition: surMontage,
+    surSelection,
+    surCurseur: (t, chercher) => {
+      if (chercher && Moteur.enLecture && Moteur.mode === "traite") { Moteur.lire(t); animer(); }
+      majTransport();
+    },
+    ecouter: () => { if (Moteur.enLecture) Moteur.arreter(); lecturePause(); },
+    basculerBoucle,
+    info: (g, d) => { $("piste-info-g").textContent = g; $("piste-info-d").textContent = d; },
+  });
+  Moteur.surFin(() => majTransport());
+  construireEffets();
+
+  // transport
+  $("t-lecture").onclick = lecturePause;
+  $("t-stop").onclick = stop;
+  $("t-debut").onclick = () => allerA(0);
+  $("t-boucle").onclick = basculerBoucle;
+  $("t-aimant").onclick = () => $("t-aimant").classList.toggle("allume", Piste.basculerAimant());
+  $("t-zoom-plus").onclick = () => Piste.zoomer(1.5);
+  $("t-zoom-moins").onclick = () => Piste.zoomer(1 / 1.5);
+  $("t-ajuster").onclick = () => Piste.ajuster();
+  $("t-annuler").onclick = () => Piste.annuler();
+  $("t-retablir").onclick = () => Piste.retablir();
+  $("t-diviser").onclick = () => Piste.diviser() || toast("Place le curseur sur un clip pour le diviser.");
+  const w = $("t-original");
+  w.addEventListener("pointerdown", (e) => { e.preventDefault(); appuyerW(e.shiftKey); });
+  w.addEventListener("pointerup", relacherW);
+  w.addEventListener("pointerleave", relacherW);
+
+  document.addEventListener("keydown", clavier);
+  document.addEventListener("keyup", (e) => { if (e.key.toLowerCase() === "w" || e.key === "Shift" && etat.ecouteW === "sans-effets") relacherW(); });
+  window.addEventListener("blur", relacherW);
+
+  // sortie
+  $("ouvrir-lecteur").onclick = async () => {
+    if (!etat.courant) return;
+    lireFormulaire();
+    try { await invoke("ouvrir_dans_lecteur", { meta: etat.courant, audioWav: await sonRendu() }); }
+    catch (e) { toast("Impossible d'ouvrir le lecteur : " + e, true); }
+  };
+  $("ouvrir-son-exporte").onclick = () => etat.courant && invoke("ouvrir_son_exporte", { id: etat.courant.id }).catch((e) => toast(String(e), true));
+
+  // formulaire
   $("titre").addEventListener("input", () => { modifie(); majNomFichier(); });
-  for (const c of ["goun", "fr", "fr_literal", "note", "langue", "type", "debruitage", "volume"]) {
+  for (const c of ["goun", "fr", "fr_literal", "note", "langue", "type"]) {
     $(c).addEventListener("input", modifie);
     $(c).addEventListener("change", modifie);
   }
+  $("titre").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
   $("decouper").onclick = decouper;
   $("dupliquer").onclick = () => dupliquer();
-  for (const b of $("menu").querySelectorAll("button")) {
-    b.onclick = () => {
-      const id = $("menu").dataset.id;
-      $("menu").hidden = true;
-      if (b.dataset.action === "dupliquer") dupliquer(id);
-      if (b.dataset.action === "supprimer") supprimer(id);
-    };
-  }
-  const fermerMenu = () => { $("menu").hidden = true; $("menu-onde").hidden = true; };
-  document.addEventListener("mousedown", (e) => {
-    if (!$("menu").contains(e.target)) $("menu").hidden = true;
-    if (!$("menu-onde").contains(e.target)) $("menu-onde").hidden = true;
-  });
-  window.addEventListener("blur", fermerMenu);
-  window.addEventListener("resize", fermerMenu);
-  document.addEventListener("scroll", fermerMenu, true);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") fermerMenu(); });
-  // Pas de menu « Retour / Actualiser » du navigateur, sauf dans les champs (copier-coller)
-  document.addEventListener("contextmenu", (e) => {
-    if (!["INPUT", "TEXTAREA"].includes(e.target.tagName)) e.preventDefault();
-  });
-  try { $("maj-auto").checked = localStorage.getItem("maj-auto") !== "non"; } catch { $("maj-auto").checked = true; }
-  $("maj-auto").onchange = () => { try { localStorage.setItem("maj-auto", $("maj-auto").checked ? "oui" : "non"); } catch {} };
+  $("supprimer").onclick = () => supprimer();
+  $("exporter").onclick = exporter;
+  $("source-lien").onclick = () => etat.courant?.source?.url && invoke("ouvrir_lien", { url: etat.courant.source.url });
   $("ouvrir-export").onclick = () =>
     invoke("ouvrir_export", { chemin: etat.courant?.export?.yaml ?? null }).catch((e) => toast("Impossible d'ouvrir : " + e, true));
-  $("exporter").onclick = exporter;
-  $("supprimer").onclick = () => supprimer();
-  $("source-lien").onclick = () => etat.courant?.source?.url && invoke("ouvrir_lien", { url: etat.courant.source.url });
-  $("bouton-publier").onclick = publier;
-  $("bouton-reglages").onclick = ouvrirReglages;
-  $("pastille-depot").onclick = synchroniser;
-  $("r-enregistrer").onclick = enregistrerReglages;
-  $("recherche").addEventListener("input", rechercher);
-
-  for (const b of document.querySelectorAll(".filtres button")) {
-    b.onclick = () => {
-      document.querySelectorAll(".filtres button").forEach((x) => x.classList.toggle("actif", x === b));
-      etat.filtre = b.dataset.filtre;
-      afficherListe();
-    };
-  }
+  etat.majAuto = Controles.Interrupteur({
+    libelle: "Mettre à jour le fichier exporté tout seul",
+    valeur: Fenetre.memoire.lire("maj-auto", "oui") !== "non",
+    aide: "Quand l'extrait a déjà été exporté, chaque modification réécrit le fichier.",
+    surChange: (v) => Fenetre.memoire.ecrire("maj-auto", v ? "oui" : "non"),
+  });
+  $("maj-auto-place").append(etat.majAuto.el);
 
   const palette = $("palette");
   for (const c of CARACTERES) {
@@ -670,19 +956,52 @@ function brancher() {
     b.type = "button";
     b.textContent = NOMS_TONS[c] ? "◌" + c : c;
     b.title = NOMS_TONS[c] ? `${NOMS_TONS[c]} (sur la lettre juste avant)` : c;
-    b.onclick = () => inserer($("goun"), c);
+    b.onmousedown = (e) => { e.preventDefault(); inserer($("goun"), c); };
     palette.append(b);
   }
 
-  // Espace = écouter la sélection (hors des champs de saisie)
-  document.addEventListener("keydown", (e) => {
-    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName) || !etat.courant) return;
-    const ctrl = e.ctrlKey || e.metaKey;
-    if (e.code === "Space") { e.preventDefault(); Son.lireSelection(vitesse()); }
-    else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); Son.supprimerSelection(); }
-    else if (ctrl && e.key.toLowerCase() === "z" && !e.shiftKey) { e.preventDefault(); Son.annuler(); }
-    else if (ctrl && (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))) { e.preventDefault(); Son.retablir(); }
+  // haut, rail, dock
+  $("bouton-publier").onclick = publier;
+  $("pastille-depot").onclick = synchroniser;
+  $("recherche").addEventListener("input", rechercher);
+  $("recherche").addEventListener("focus", () => { if ($("recherche").value.trim()) $("resultats-pop").hidden = false; });
+  $("recherche").addEventListener("blur", () => setTimeout(() => ($("resultats-pop").hidden = true), 150));
+  $("recherche").addEventListener("keydown", (e) => { if (e.key === "Escape") { $("recherche").value = ""; rechercher(); e.target.blur(); } });
+  $("r-extraits").onclick = () => {
+    const cache = $("r-extraits").classList.toggle("actif");
+    document.querySelector(".travail").classList.toggle("sans-liste", !cache);
+    Fenetre.memoire.ecrire("liste", cache ? "oui" : "non");
+  };
+  if (Fenetre.memoire.lire("liste", "oui") === "non") $("r-extraits").click();
+  $("r-dico").onclick = () => $("recherche").focus();
+  $("r-raccourcis").onclick = $("pied-raccourcis").onclick = () => $("aide").showModal();
+  $("r-theme").onclick = () => Fenetre.basculerTheme();
+  $("r-fond").onclick = () => $("fichier-fond").click();
+  $("r-reglages").onclick = ouvrirReglages;
+  $("r-enregistrer").onclick = enregistrerReglages;
+  $("choisir-fond").onclick = () => $("fichier-fond").click();
+  $("retirer-fond").onclick = () => Fenetre.retirerFond().then(() => toast("Fond d'écran retiré."), (e) => toast(String(e), true));
+  $("fichier-fond").onchange = async (e) => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    try { await Fenetre.choisirFond(f); toast("Fond d'écran appliqué."); }
+    catch (err) { toast("Image impossible à utiliser : " + err, true); }
+  };
+  segTheme = Controles.Segment($("choix-theme"), (v) => Fenetre.definirTheme(v));
+  segVerre = Controles.Segment($("choix-verre"), (v) => Fenetre.definirVerre(v));
+  for (const b of document.querySelectorAll(".dock button")) b.onclick = () => changerDock(b.dataset.dock);
+  changerDock(Fenetre.memoire.lire("dock", "montage"));
+  $("dock").classList.add("inactif");
+
+  const filtres = Controles.Segment($("filtres"), (v) => { etat.filtre = v; afficherListe(); });
+  filtres.valeur = "tous";
+
+  // pas de menu « Retour / Actualiser » du navigateur, sauf dans les champs (copier-coller)
+  document.addEventListener("contextmenu", (e) => {
+    if (!["INPUT", "TEXTAREA"].includes(e.target.tagName)) e.preventDefault();
   });
+  dessinerVumetre(0);
 }
 
 // Nouvelle version publiée sur GitHub ? (vérifiée au démarrage, signature contrôlée à l'installation)
@@ -699,20 +1018,19 @@ async function verifierMaj() {
       b.disabled = true;
       b.textContent = "Téléchargement…";
       try {
-        await invoke("installer_maj"); // l'Atelier se relance tout seul
+        await invoke("installer_maj");
       } catch (e) {
         toast("Mise à jour impossible : " + e, true);
         b.disabled = false;
         b.textContent = `Mettre à jour (${maj.version})`;
       }
     };
-  } catch {
-    // hors ligne : on réessaiera au prochain démarrage
-  }
+  } catch {}
 }
 
 async function demarrer() {
   brancher();
+  Fenetre.chargerFond();
   await listen("extrait-recu", async (ev) => {
     const m = ev.payload;
     etat.extraits.unshift(m);
@@ -725,7 +1043,7 @@ async function demarrer() {
     $("bandeau").hidden = false;
   });
   await Promise.all([chargerListe(), majPastilles(), chargerDictionnaire()]);
-  synchroniser(); // en arrière-plan : la fenêtre reste utilisable pendant ce temps
+  synchroniser();
   verifierMaj();
 }
 

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr">
+<html lang="fr" data-theme="sombre">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,238 +7,319 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="barre">
-    <strong class="logo">Atelier</strong>
-    <span id="pastille-ffmpeg" class="pastille">ffmpeg…</span>
-    <span id="pastille-depot" class="pastille" title="Cliquer pour synchroniser" style="cursor:pointer">gunble…</span>
-    <span id="pastille-dico" class="pastille">dictionnaire…</span>
-    <span class="espace"></span>
-    <button id="bouton-maj" class="principal" hidden></button>
-    <button id="bouton-publier" class="secondaire" title="Pousse les extraits exportés sur une branche et ouvre la page de PR">Publier</button>
-    <button id="bouton-reglages" class="secondaire" title="Réglages">⚙</button>
-  </header>
-  <div id="bandeau" class="bandeau" hidden></div>
+<div id="fenetre" class="fenetre">
+  <div id="fond-image" class="fond-image"></div>
+  <div class="fond-voile"></div>
 
-  <div class="corps">
-    <aside class="liste">
-      <div class="filtres">
-        <button data-filtre="tous" class="actif">Tous</button>
-        <button data-filtre="a-faire">À faire</button>
-        <button data-filtre="exportes">Exportés</button>
+  <!-- bords pour redimensionner la fenêtre -->
+  <div class="bord n" data-bord="North"></div><div class="bord s" data-bord="South"></div>
+  <div class="bord e" data-bord="East"></div><div class="bord o" data-bord="West"></div>
+  <div class="bord ne" data-bord="NorthEast"></div><div class="bord no" data-bord="NorthWest"></div>
+  <div class="bord se" data-bord="SouthEast"></div><div class="bord so" data-bord="SouthWest"></div>
+
+  <!-- ============================================================ barre du haut -->
+  <header class="barre-haut" data-tauri-drag-region>
+    <div class="marque" data-tauri-drag-region>
+      <span class="logo" data-tauri-drag-region>A</span>
+      <div data-tauri-drag-region><strong data-tauri-drag-region>ATELIER</strong><small data-tauri-drag-region>Gunble · édition des voix</small></div>
+    </div>
+
+    <div class="recherche-pilule verre">
+      <i data-ico="recherche"></i>
+      <input id="recherche" type="search" placeholder="Chercher dans le dictionnaire, en gun ou en français…" autocomplete="off" spellcheck="false">
+      <kbd>Ctrl K</kbd>
+      <div id="resultats-pop" class="pop verre" hidden><ul id="resultats"></ul></div>
+    </div>
+
+    <div class="haut-droite" data-tauri-drag-region>
+      <span id="pastille-ffmpeg" class="pastille">ffmpeg…</span>
+      <span id="pastille-depot" class="pastille cliquable" title="Cliquer pour synchroniser">gunble…</span>
+      <span id="pastille-dico" class="pastille">dictionnaire…</span>
+      <button id="bouton-maj" class="bouton accent petit" hidden></button>
+      <button id="bouton-publier" class="bouton verre petit" title="Pousse les extraits exportés sur une branche et ouvre la page de PR"><i data-ico="publier"></i><span>Publier</span></button>
+      <div class="boutons-fenetre">
+        <button id="f-reduire" title="Réduire"><i data-ico="reduire"></i></button>
+        <button id="f-agrandir" title="Agrandir"><i data-ico="agrandir"></i></button>
+        <button id="f-fermer" class="fermer" title="Fermer"><i data-ico="fermer"></i></button>
+      </div>
+    </div>
+  </header>
+  <div id="bandeau" class="bandeau verre" hidden></div>
+
+  <!-- ============================================================ espace de travail -->
+  <div class="travail">
+    <nav class="rail verre">
+      <button id="r-extraits" class="actif" title="Extraits"><i data-ico="liste"></i></button>
+      <button id="r-dico" title="Dictionnaire (Ctrl+K)"><i data-ico="livre"></i></button>
+      <button id="r-raccourcis" title="Raccourcis (?)"><i data-ico="clavier"></i></button>
+      <span class="espace"></span>
+      <button id="r-theme" title="Thème noir / blanc"><i data-ico="lune"></i></button>
+      <button id="r-fond" title="Fond d'écran"><i data-ico="image"></i></button>
+      <button id="r-reglages" title="Réglages"><i data-ico="reglages"></i></button>
+    </nav>
+
+    <aside id="colonne-extraits" class="carte colonne-extraits">
+      <div class="carte-entete">
+        <div><h3>Extraits</h3><span id="compte-extraits" class="discret"></span></div>
+      </div>
+      <div id="filtres" class="segment">
+        <button data-valeur="tous" class="actif">Tous</button>
+        <button data-valeur="a-faire">À faire</button>
+        <button data-valeur="exportes">Exportés</button>
       </div>
       <ul id="liste-extraits"></ul>
+      <p class="astuce">Dans le navigateur, <kbd>Alt</kbd>+<kbd>Maj</kbd>+<kbd>G</kbd> capture un passage : il arrive ici tout seul.</p>
     </aside>
 
-    <main id="editeur" class="editeur">
-      <div id="vide" class="vide">
-        <h2>Aucun extrait sélectionné</h2>
-        <p>Dans le navigateur, lance une vidéo et appuie sur <kbd>Alt</kbd>+<kbd>Maj</kbd>+<kbd>G</kbd>
-          (ou clique sur l'icône de l'extension) pour capturer un passage. Il apparaîtra ici tout seul.</p>
+    <main class="centre">
+      <div id="vide" class="carte vide">
+        <div class="vide-icone"><i data-ico="vague"></i></div>
+        <h2>Aucun extrait ouvert</h2>
+        <p>Choisis un extrait à gauche, ou capture un passage depuis le navigateur avec
+          <kbd>Alt</kbd>+<kbd>Maj</kbd>+<kbd>G</kbd>.</p>
       </div>
 
-      <section id="fiche" hidden>
-        <div class="source">
-          <div class="titre-bloc">
-            <input id="titre" class="titre" placeholder="Titre de l'extrait (sert à nommer le fichier)">
-            <span id="source-infos" class="discret"></span>
-            <span class="discret">· fichier : <code id="nom-fichier"></code></span>
-          </div>
-          <button id="source-lien" class="lien">ouvrir la vidéo ↗</button>
-        </div>
-
-        <div class="onde-cadre">
-          <canvas id="onde"></canvas>
-          <div id="onde-temps" class="onde-temps"></div>
-        </div>
-        <div class="onglets" role="tablist">
-          <button class="onglet actif" data-onglet="lecture">Lecture</button>
-          <button class="onglet" data-onglet="edition">Édition</button>
-          <button class="onglet" data-onglet="nettoyage">Nettoyage</button>
-          <button class="onglet" data-onglet="sortie">Sortie</button>
-          <span class="espace"></span>
-          <span id="duree-finale" class="discret"></span>
-        </div>
-
-        <div class="panneau-onglet" data-panneau="lecture">
-          <button id="lire-selection" title="Espace">▶ Sélection</button>
-          <button id="lire-tout">▶ Tout</button>
-          <button id="stop">■</button>
-          <label>Vitesse d'écoute
-            <select id="vitesse" title="Pour transcrire plus facilement. Le fichier exporté garde toujours la vitesse naturelle.">
-              <option value="1">1×</option>
-              <option value="0.75">0,75×</option>
-              <option value="0.5">0,5×</option>
-            </select>
-          </label>
-          <span class="espace"></span>
-          <button id="dupliquer" class="secondaire" title="Copie de l'enregistrement complet, pour sélectionner et transcrire une autre partie">⧉ Dupliquer</button>
-        </div>
-
-        <div class="panneau-onglet" data-panneau="edition" hidden>
-          <div class="groupe">
-            <span class="titre-groupe">Montage</span>
-            <button id="supprimer-selection" title="Suppr">✂ Supprimer la sélection</button>
-            <button id="garder-selection" title="Ne garder que la partie sélectionnée">Garder seulement la sélection</button>
-            <span class="espace"></span>
-            <button id="annuler" class="secondaire" title="Ctrl+Z">↶ Annuler</button>
-            <button id="retablir" class="secondaire" title="Ctrl+Y">↷ Rétablir</button>
-            <button id="reinitialiser" class="secondaire" title="Revenir à l'enregistrement complet, sans montage">↺ Original</button>
-          </div>
-          <div class="groupe">
-            <span class="titre-groupe">Silence</span>
-            <span class="discret">au curseur <strong id="curseur">0:00.0</strong></span>
-            <label><input id="silence-duree" type="number" min="0.05" max="3" step="0.05" value="0.5"> s</label>
-            <button id="ajouter-silence">+ Insérer un blanc</button>
-          </div>
-          <div class="groupe">
-            <span class="titre-groupe">Fondus</span>
-            <label>Entrée <input id="fondu-entree" type="number" min="0" max="5" step="0.05" value="0"> s</label>
-            <label>Sortie <input id="fondu-sortie" type="number" min="0" max="5" step="0.05" value="0"> s</label>
-          </div>
-          <div class="groupe">
-            <span class="titre-groupe">Volume</span>
-            <input id="gain" type="range" min="-12" max="12" step="0.5" value="0">
-            <strong id="gain-valeur">0 dB</strong>
-            <button id="gain-zero" class="secondaire">0</button>
-          </div>
-          <div class="groupe">
-            <span class="titre-groupe">Vitesse</span>
-            <input id="vitesse-fichier" type="range" min="0.5" max="1.5" step="0.05" value="1">
-            <strong id="vitesse-fichier-valeur">1×</strong>
-            <button id="vitesse-zero" class="secondaire">1×</button>
-            <span class="discret">du fichier exporté (la voix garde sa hauteur)</span>
-          </div>
-        </div>
-
-        <div class="panneau-onglet" data-panneau="nettoyage" hidden>
-          <label title="Coupe les graves parasites et réduit le souffle"><input type="checkbox" id="debruitage"> Débruitage</label>
-          <label title="Met tous les extraits au même niveau sonore (norme EBU R128)"><input type="checkbox" id="volume"> Volume égalisé</label>
-          <span class="discret">Le réglage « Volume » de l'onglet Édition s'ajoute après l'égalisation.</span>
-        </div>
-
-        <div class="panneau-onglet" data-panneau="sortie" hidden>
-          <button id="ecouter-traite" title="Écouter ici le résultat final : découpe, nettoyage, silences, volume, fondus">▶ Écouter le résultat</button>
-          <button id="ouvrir-lecteur" class="secondaire" title="Ouvre le résultat dans le lecteur audio de Windows">🎧 Ouvrir dans le lecteur Windows</button>
-          <button id="ouvrir-son-exporte" class="secondaire" title="Ouvre le fichier .ogg exporté, tel qu'il partira dans gunble">Ouvrir le son exporté</button>
-          <div class="resultat">
-            <canvas id="onde-resultat"></canvas>
-            <div id="resultat-info" class="onde-temps"></div>
-          </div>
-        </div>
-
-        <div class="formulaire">
-          <div class="ligne">
-            <label>Langue
-              <select id="langue">
-                <option value="gun">gun</option>
-                <option value="fon">fon</option>
-                <option value="gej">mina (gej)</option>
-                <option value="bba">bariba (bba)</option>
-                <option value="tbz">ditammari (tbz)</option>
-              </select>
-            </label>
-            <label>Type
-              <select id="type">
-                <option>phrase</option><option>expression</option><option>proverbe</option>
-                <option>dialogue</option><option>vers</option><option>strophe</option>
-              </select>
-            </label>
-            <span id="statut" class="statut"></span>
-          </div>
-
-          <label class="bloc">Transcription
-            <textarea id="goun" rows="2" placeholder="Ce qui est dit, en gun"></textarea>
-          </label>
-          <div id="palette" class="palette" title="Insérer un caractère"></div>
-
-          <div class="mots-entete">
-            <span>Mots</span>
-            <button id="decouper" class="secondaire">Découper la transcription</button>
-          </div>
-          <table class="mots">
-            <thead><tr><th>Forme</th><th>Entrée du dictionnaire</th><th>Glose (fr)</th><th></th></tr></thead>
-            <tbody id="mots"></tbody>
-          </table>
-
-          <label class="bloc">Traduction
-            <textarea id="fr" rows="2" placeholder="Traduction française"></textarea>
-          </label>
-          <label class="bloc"><span>Mot à mot <span class="discret">(facultatif)</span></span>
-            <input id="fr_literal">
-          </label>
-          <label class="bloc"><span>Note, contexte, usage <span class="discret">(facultatif)</span></span>
-            <textarea id="note" rows="2"></textarea>
-          </label>
-
-          <div class="actions">
-            <button id="exporter" class="principal">Exporter vers gunble</button>
-            <span id="enregistre" class="discret"></span>
-            <span class="espace"></span>
-            <button id="supprimer" class="danger">Supprimer l'extrait</button>
-          </div>
-
-          <details id="bloc-yaml" class="bloc-yaml" open>
-            <summary>Fichier YAML <span class="discret">(aperçu en direct de ce qui sera exporté)</span></summary>
-            <div class="ligne yaml-actions">
-              <label title="Quand l'extrait a déjà été exporté, chaque modification réécrit le fichier tout de suite.">
-                <input type="checkbox" id="maj-auto"> Mettre à jour le fichier exporté automatiquement</label>
-              <span class="espace"></span>
-              <button id="ouvrir-export" class="secondaire">Ouvrir dans l'explorateur</button>
+      <section id="fiche" class="fiche" hidden>
+        <!-- en-tête : titre géant + chiffres -->
+        <div class="rangee-tete">
+          <div class="carte tete">
+            <span class="etiquette">Extrait</span>
+            <input id="titre" class="titre-geant" placeholder="Titre de l'extrait" spellcheck="false">
+            <div class="sous-titre">
+              <span id="source-infos"></span>
+              <span class="point">·</span>
+              <code id="nom-fichier"></code>
+              <button id="source-lien" class="lien"><i data-ico="lien"></i>ouvrir la vidéo</button>
             </div>
-            <pre id="yaml-apercu" class="yaml"></pre>
-          </details>
+          </div>
+          <div class="carte stat">
+            <span class="etiquette">Durée finale</span>
+            <strong id="stat-duree" class="chiffre">0,0 s</strong>
+            <span id="stat-detail" class="discret"></span>
+          </div>
+          <div class="carte stat stat-accent">
+            <span class="etiquette">Statut</span>
+            <strong id="statut" class="chiffre moyen">brouillon</strong>
+            <button id="exporter" class="bouton blanc"><i data-ico="exporter"></i><span>Exporter vers gunble</span></button>
+          </div>
+        </div>
+
+        <!-- transport -->
+        <div class="carte transport">
+          <div class="groupe-boutons">
+            <button id="t-debut" class="rond" title="Début (Origine)"><i data-ico="debut"></i></button>
+            <button id="t-lecture" class="rond grand" title="Lecture / pause (Espace)"><i data-ico="lecture"></i></button>
+            <button id="t-stop" class="rond" title="Stop"><i data-ico="stop"></i></button>
+            <button id="t-boucle" class="rond bascule" title="Boucle sur la sélection (L)"><i data-ico="boucle"></i></button>
+          </div>
+          <div class="compteur">
+            <span id="t-temps">0:00.000</span>
+            <small id="t-total">/ 0:00.000</small>
+          </div>
+          <button id="t-original" class="pilule-original" title="Maintiens W (ou ce bouton) pour entendre l'original brut capturé. Maj+W : sans les effets.">
+            <i data-ico="oreille"></i><span>Original</span><kbd>W</kbd>
+          </button>
+          <canvas id="vumetre" class="vumetre" width="160" height="22" title="Niveau de sortie"></canvas>
+          <span class="espace"></span>
+          <div class="groupe-boutons">
+            <button id="t-aimant" class="rond bascule allume" title="Aimant : les clips se collent aux bords, au curseur et aux marqueurs (Alt pendant un glissement pour s'en passer)"><i data-ico="aimant"></i></button>
+            <button id="t-zoom-moins" class="rond" title="Dézoomer (−)"><i data-ico="zoomMoins"></i></button>
+            <button id="t-ajuster" class="rond" title="Tout afficher (Maj+Z)"><i data-ico="ajuster"></i></button>
+            <button id="t-zoom-plus" class="rond" title="Zoomer (+)"><i data-ico="zoomPlus"></i></button>
+          </div>
+          <div class="groupe-boutons">
+            <button id="t-annuler" class="rond" title="Annuler (Ctrl+Z)"><i data-ico="annuler"></i></button>
+            <button id="t-retablir" class="rond" title="Rétablir (Ctrl+Y)"><i data-ico="retablir"></i></button>
+            <button id="t-diviser" class="rond" title="Diviser au curseur (D)"><i data-ico="ciseaux"></i></button>
+          </div>
+        </div>
+
+        <!-- la piste -->
+        <div class="carte piste-carte">
+          <canvas id="piste"></canvas>
+          <div class="piste-pied">
+            <span id="piste-info-g"></span>
+            <div id="defilement" class="defilement"><div id="defil-pouce" class="defil-pouce"></div></div>
+            <span id="piste-info-d"></span>
+          </div>
+          <div id="badge-ecoute" class="badge-ecoute" hidden>ORIGINAL</div>
+          <div id="calcul" class="calcul" hidden><span class="rouet"></span><span id="calcul-texte">Préparation du son…</span></div>
+        </div>
+
+        <!-- panneaux du bas (changés par le dock) -->
+        <div class="panneaux">
+          <div data-panneau="montage" class="grille montage">
+            <div class="carte">
+              <div class="carte-entete"><h3>Effets</h3><span class="discret">entendus à l'écoute, appliqués à l'export</span></div>
+              <div id="faders-effets" class="faders"></div>
+            </div>
+            <div class="carte">
+              <div class="carte-entete"><h3 id="clip-titre">Clip</h3><span id="clip-sous" class="discret"></span></div>
+              <div id="faders-clip" class="faders"></div>
+              <p id="clip-vide" class="vide-petit">Clique sur un clip de la piste pour régler son gain et ses fondus.</p>
+            </div>
+            <div class="carte sortie">
+              <div class="carte-entete"><h3>Sortie</h3></div>
+              <p class="discret petit">Le fichier exporté est exactement ce que tu entends dans l'Atelier.</p>
+              <button id="ouvrir-lecteur" class="bouton verre large"><i data-ico="casque"></i><span>Écouter dans Windows</span></button>
+              <button id="ouvrir-son-exporte" class="bouton verre large"><i data-ico="fichier"></i><span>Ouvrir le son exporté</span></button>
+              <div class="astuce-w"><kbd>W</kbd> maintenu : original brut · <kbd>Maj</kbd>+<kbd>W</kbd> : sans effets</div>
+            </div>
+          </div>
+
+          <div data-panneau="transcription" class="grille transcription" hidden>
+            <div class="carte">
+              <div class="carte-entete">
+                <h3>Transcription</h3>
+                <div class="selecteurs">
+                  <select id="langue" title="Langue">
+                    <option value="gun">gun</option><option value="fon">fon</option><option value="gej">mina (gej)</option>
+                    <option value="bba">bariba (bba)</option><option value="tbz">ditammari (tbz)</option>
+                  </select>
+                  <select id="type" title="Type">
+                    <option>phrase</option><option>expression</option><option>proverbe</option>
+                    <option>dialogue</option><option>vers</option><option>strophe</option>
+                  </select>
+                </div>
+              </div>
+              <textarea id="goun" rows="2" placeholder="Ce qui est dit, en gun" spellcheck="false"></textarea>
+              <div id="palette" class="palette" title="Insérer un caractère"></div>
+              <label class="champ"><span>Traduction</span><textarea id="fr" rows="2" placeholder="Traduction française"></textarea></label>
+              <div class="deux">
+                <label class="champ"><span>Mot à mot <em>facultatif</em></span><input id="fr_literal"></label>
+                <label class="champ"><span>Note, contexte, usage <em>facultatif</em></span><input id="note"></label>
+              </div>
+            </div>
+            <div class="carte">
+              <div class="carte-entete"><h3>Mots</h3><button id="decouper" class="bouton verre petit"><i data-ico="ciseaux"></i><span>Découper la transcription</span></button></div>
+              <div class="table-defile">
+                <table class="mots">
+                  <thead><tr><th>Forme</th><th>Entrée du dictionnaire</th><th>Glose (fr)</th><th></th></tr></thead>
+                  <tbody id="mots"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div data-panneau="fichier" class="grille fichier" hidden>
+            <div class="carte">
+              <div class="carte-entete"><h3>Fichier YAML</h3><span class="discret">aperçu en direct de ce qui sera exporté</span></div>
+              <pre id="yaml-apercu" class="yaml"></pre>
+            </div>
+            <div class="carte actions-fichier">
+              <div class="carte-entete"><h3>Actions</h3></div>
+              <div id="maj-auto-place"></div>
+              <button id="ouvrir-export" class="bouton verre large"><i data-ico="dossier"></i><span>Ouvrir dans l'explorateur</span></button>
+              <button id="dupliquer" class="bouton verre large"><i data-ico="copie"></i><span>Dupliquer l'extrait</span></button>
+              <span class="espace"></span>
+              <button id="supprimer" class="bouton danger large"><i data-ico="corbeille"></i><span>Supprimer l'extrait</span></button>
+            </div>
+          </div>
         </div>
       </section>
     </main>
-
-    <aside class="dico">
-      <input id="recherche" type="search" placeholder="Chercher dans le dictionnaire (gun ou français)">
-      <ul id="resultats"></ul>
-    </aside>
   </div>
 
-  <dialog id="reglages">
-    <form method="dialog">
-      <h3>Réglages</h3>
-      <p class="discret">L'Atelier garde sa propre copie légère du dépôt gunble et la remet à jour tout seul :
-        il ne touche jamais à ton clone à toi.</p>
-      <label class="bloc"><span>Adresse du dépôt gunble <span class="discret">(vide = OFLIN-BJ/gunble)</span></span>
-        <input id="r-depot" placeholder="https://github.com/OFLIN-BJ/gunble.git">
-      </label>
-      <label class="bloc"><span>Contributeur <span class="discret">(inscrit dans les fichiers exportés)</span></span>
-        <input id="r-contributeur">
-      </label>
-      <label class="bloc"><span>Chemin de ffmpeg <span class="discret">(vide = le trouver tout seul)</span></span>
-        <input id="r-ffmpeg" placeholder="ffmpeg">
-      </label>
-      <div class="actions">
-        <span class="espace"></span>
-        <button value="annuler" class="secondaire">Annuler</button>
-        <button id="r-enregistrer" value="ok" class="principal">Enregistrer</button>
+  <!-- ============================================================ dock -->
+  <footer class="pied">
+    <span id="enregistre" class="pied-texte"></span>
+    <nav id="dock" class="dock verre">
+      <button data-dock="montage" class="actif"><i data-ico="vague"></i><span>Montage</span></button>
+      <button data-dock="transcription"><i data-ico="texte"></i><span>Transcription</span></button>
+      <button data-dock="fichier"><i data-ico="fichier"></i><span>Fichier</span></button>
+    </nav>
+    <button id="pied-raccourcis" class="pied-texte lien">Raccourcis <kbd>?</kbd></button>
+  </footer>
+</div>
+
+<!-- ============================================================ fenêtres -->
+<dialog id="reglages" class="dialogue verre">
+  <form method="dialog">
+    <h2>Réglages</h2>
+    <section>
+      <h4>Apparence</h4>
+      <div class="ligne-reglage"><span>Thème</span>
+        <div id="choix-theme" class="segment">
+          <button type="button" data-valeur="auto">Auto</button>
+          <button type="button" data-valeur="sombre">Noir</button>
+          <button type="button" data-valeur="clair">Blanc</button>
+        </div>
       </div>
-    </form>
-  </dialog>
-
-  <div id="menu" class="menu" hidden>
-    <button data-action="dupliquer">⧉ Dupliquer (pour une autre partie)</button>
-    <button data-action="supprimer" class="danger">Supprimer</button>
-  </div>
-
-  <div id="menu-onde" class="menu" hidden>
-    <div class="menu-ligne"><span>Insérer un blanc ici :</span>
-      <button data-blanc="0.25">0,25 s</button><button data-blanc="0.5">0,5 s</button><button data-blanc="1">1 s</button>
+      <div class="ligne-reglage"><span>Fond d'écran</span>
+        <div class="boutons-ligne">
+          <button type="button" id="choisir-fond" class="bouton verre petit"><i data-ico="image"></i><span>Choisir une image…</span></button>
+          <button type="button" id="retirer-fond" class="bouton verre petit">Retirer</button>
+        </div>
+      </div>
+      <div class="ligne-reglage"><span>Effets de verre <em>réduits = plus léger pour un petit PC</em></span>
+        <div id="choix-verre" class="segment">
+          <button type="button" data-valeur="normal">Normaux</button>
+          <button type="button" data-valeur="reduit">Réduits</button>
+        </div>
+      </div>
+    </section>
+    <section>
+      <h4>gunble et ffmpeg</h4>
+      <p class="discret petit">L'Atelier garde sa propre copie légère du dépôt gunble et la remet à jour tout seul :
+        il ne touche jamais à ton clone à toi.</p>
+      <label class="champ"><span>Adresse du dépôt gunble <em>vide = OFLIN-BJ/gunble</em></span>
+        <input id="r-depot" placeholder="https://github.com/OFLIN-BJ/gunble.git"></label>
+      <label class="champ"><span>Contributeur <em>inscrit dans les fichiers exportés</em></span>
+        <input id="r-contributeur"></label>
+      <label class="champ"><span>Chemin de ffmpeg <em>vide = le trouver tout seul</em></span>
+        <input id="r-ffmpeg" placeholder="ffmpeg"></label>
+    </section>
+    <div class="actions-dialogue">
+      <button value="annuler" class="bouton verre">Annuler</button>
+      <button id="r-enregistrer" value="ok" class="bouton accent">Enregistrer</button>
     </div>
-    <button data-action="ecouter">▶ Écouter d'ici / la sélection <kbd>Espace</kbd></button>
-    <button data-action="supprimer" data-sel>✂ Supprimer la sélection <kbd>Suppr</kbd></button>
-    <button data-action="garder" data-sel>Garder seulement la sélection</button>
-    <button data-action="annuler">↶ Annuler <kbd>Ctrl+Z</kbd></button>
-    <button data-action="retablir">↷ Rétablir <kbd>Ctrl+Y</kbd></button>
-    <button data-action="original">↺ Revenir à l'original</button>
-  </div>
+  </form>
+</dialog>
 
-  <div id="toasts" class="toasts"></div>
-  <script src="dictionnaire.js"></script>
-  <script src="audio.js"></script>
-  <script src="app.js"></script>
+<dialog id="aide" class="dialogue verre large">
+  <h2>Raccourcis</h2>
+  <div class="raccourcis">
+    <div><h4>Écoute</h4>
+      <p><kbd>Espace</kbd> Lecture / pause</p>
+      <p><kbd>W</kbd> maintenu — Original brut capturé</p>
+      <p><kbd>Maj</kbd>+<kbd>W</kbd> maintenu — Sans les effets</p>
+      <p><kbd>L</kbd> Boucle sur la sélection</p>
+      <p><kbd>Origine</kbd> / <kbd>Fin</kbd> Début / fin</p>
+      <p><kbd>←</kbd> <kbd>→</kbd> Curseur (<kbd>Maj</kbd> : 1 s)</p>
+    </div>
+    <div><h4>Montage</h4>
+      <p><kbd>D</kbd> Diviser au curseur</p>
+      <p><kbd>C</kbd> <kbd>X</kbd> <kbd>V</kbd> Copier, couper, coller</p>
+      <p><kbd>Suppr</kbd> Supprimer (laisse un blanc)</p>
+      <p><kbd>Maj</kbd>+<kbd>Suppr</kbd> Supprimer et resserrer</p>
+      <p><kbd>Ctrl</kbd>+<kbd>D</kbd> Dupliquer le clip</p>
+      <p><kbd>Ctrl</kbd>+<kbd>A</kbd> Tous les clips · <kbd>Échap</kbd> rien</p>
+      <p><kbd>M</kbd> Marqueur</p>
+      <p><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> Annuler / rétablir</p>
+    </div>
+    <div><h4>Vue</h4>
+      <p><kbd>+</kbd> <kbd>−</kbd> ou <kbd>Ctrl</kbd>+molette — Zoom</p>
+      <p><kbd>Z</kbd> Zoom sur la sélection</p>
+      <p><kbd>Maj</kbd>+<kbd>Z</kbd> Tout afficher</p>
+      <p><kbd>Alt</kbd>+molette — Hauteur de l'onde</p>
+      <p><kbd>Ctrl</kbd>+<kbd>K</kbd> Dictionnaire</p>
+      <p><kbd>Ctrl</kbd>+<kbd>T</kbd> Thème noir / blanc</p>
+      <p><kbd>?</kbd> Cette aide</p>
+    </div>
+  </div>
+  <p class="discret petit">Les touches à une lettre ne marchent jamais pendant que tu écris dans un champ.</p>
+  <form method="dialog" class="actions-dialogue"><button class="bouton accent">Fermer</button></form>
+</dialog>
+
+<input id="fichier-fond" type="file" accept="image/*" hidden>
+<div id="toasts" class="toasts"></div>
+
+<script src="icones.js"></script>
+<script src="controles.js"></script>
+<script src="fenetre.js"></script>
+<script src="dictionnaire.js"></script>
+<script src="moteur.js"></script>
+<script src="piste.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

@@ -82,6 +82,8 @@ fn dupliquer_extrait(app: AppHandle, id: String) -> Result<Value, String> {
     copie["edition"]["fin"] = Value::Null;
     copie["edition"]["silences"] = json!([]);
     copie["edition"]["pistes"] = Value::Null; // la copie repart de l'enregistrement complet
+    copie["edition"]["clips"] = Value::Null;
+    copie["edition"]["marqueurs"] = json!([]);
     stockage::ecrire_meta(&cible, &copie)?;
     Ok(copie)
 }
@@ -172,33 +174,39 @@ fn ouvrir_lien(url: String) -> Result<(), String> {
 
 // ------------------------------------------------------------------ rendu audio
 
-/// Écoute du résultat (découpe, nettoyage, silences, volume, fondus) rendu par ffmpeg, sans rien exporter.
+/// Source que l'interface écoute et exporte : l'original débruité et/ou mis à la vitesse voulue
+/// (WAV 48 kHz mono). Gardée en cache dans le dossier de l'extrait.
 #[tauri::command]
-async fn apercu_traite(app: AppHandle, id: String, meta: Value) -> Result<tauri::ipc::Response, String> {
+async fn source_traitee(app: AppHandle, id: String, debruitage: f64, vitesse: f64) -> Result<tauri::ipc::Response, String> {
     let r = stockage::lire_reglages(&app);
     let dossier = stockage::dossier_extrait(&app, &id)?;
     let original = stockage::fichier_original(&dossier, &stockage::lire_meta(&dossier)?);
-    let sortie = std::env::temp_dir().join(format!("atelier-apercu-{id}.ogg"));
-    rendu::rendre(&outils::chemin_ffmpeg(&r.ffmpeg), &original, &sortie, &meta["edition"], rendu::Format::Opus)?;
-    let octets = fs::read(&sortie).map_err(|e| e.to_string())?;
-    let _ = fs::remove_file(&sortie);
-    Ok(tauri::ipc::Response::new(octets))
-}
-
-/// Rend le résultat en WAV et l'ouvre dans le lecteur par défaut de Windows.
-/// `audio_wav` : rendu fait par l'interface quand ffmpeg est absent.
-#[tauri::command]
-async fn ouvrir_dans_lecteur(app: AppHandle, id: String, meta: Value, audio_wav: Option<Vec<u8>>) -> Result<(), String> {
-    let r = stockage::lire_reglages(&app);
-    let dossier = stockage::dossier_extrait(&app, &id)?;
-    let sortie = std::env::temp_dir().join(format!("Atelier - {}.wav", export::identifiant(&meta)));
-    match audio_wav {
-        Some(wav) => fs::write(&sortie, wav).map_err(|e| e.to_string())?,
-        None => {
-            let original = stockage::fichier_original(&dossier, &stockage::lire_meta(&dossier)?);
-            rendu::rendre(&outils::chemin_ffmpeg(&r.ffmpeg), &original, &sortie, &meta["edition"], rendu::Format::Wav)?
+    let (d, v) = rendu::parametres(debruitage, vitesse);
+    let nom = format!("cache-{d}-{:03}.wav", (v * 100.0).round() as u32);
+    let garder = [nom.clone(), format!("cache-0-{:03}.wav", (v * 100.0).round() as u32)];
+    // on ne garde que la version demandée et sa version sans débruitage (écoute « sans effets »)
+    if let Ok(liste) = fs::read_dir(&dossier) {
+        for f in liste.flatten() {
+            let n = f.file_name().to_string_lossy().to_string();
+            if n.starts_with("cache-") && !garder.contains(&n) {
+                let _ = fs::remove_file(f.path());
+            }
         }
     }
+    let cible = dossier.join(&nom);
+    if !cible.is_file() {
+        let tmp = dossier.join(format!("{nom}.tmp.wav"));
+        rendu::traiter_source(&outils::chemin_ffmpeg(&r.ffmpeg), &original, &tmp, d, v)?;
+        fs::rename(&tmp, &cible).map_err(|e| e.to_string())?;
+    }
+    Ok(tauri::ipc::Response::new(fs::read(&cible).map_err(|e| e.to_string())?))
+}
+
+/// Ouvre dans le lecteur par défaut de Windows le son rendu par l'interface (exactement ce qu'on entend).
+#[tauri::command]
+async fn ouvrir_dans_lecteur(meta: Value, audio_wav: Vec<u8>) -> Result<(), String> {
+    let sortie = std::env::temp_dir().join(format!("Atelier - {}.wav", export::identifiant(&meta)));
+    fs::write(&sortie, audio_wav).map_err(|e| e.to_string())?;
     outils::ouvrir_fichier(&sortie)
 }
 
@@ -219,9 +227,9 @@ fn ouvrir_son_exporte(app: AppHandle, id: String) -> Result<(), String> {
 
 /// Écrit le YAML et le son dans la zone d'attente de l'Atelier (<données>/export),
 /// avec les mêmes chemins que dans le dépôt gunble.
-/// `audio_wav` : rendu fait par l'interface quand ffmpeg est absent.
+/// `audio_wav` : le son rendu par l'interface, avec le même moteur que l'écoute.
 #[tauri::command]
-async fn exporter_extrait(app: AppHandle, id: String, audio_wav: Option<Vec<u8>>) -> Result<Value, String> {
+async fn exporter_extrait(app: AppHandle, id: String, audio_wav: Vec<u8>) -> Result<Value, String> {
     let depot = depot::dossier_export(&app);
     let r = stockage::lire_reglages(&app);
     let dossier = stockage::dossier_extrait(&app, &id)?;
@@ -255,11 +263,13 @@ async fn exporter_extrait(app: AppHandle, id: String, audio_wav: Option<Vec<u8>>
     } else if meme_son && ancien_son.as_ref().map(|a| a.is_file()).unwrap_or(false) {
         fs::rename(ancien_son.unwrap(), &chemin_audio).map_err(|e| e.to_string())?;
     } else if avec_ffmpeg {
-        let original = stockage::fichier_original(&dossier, &meta);
-        rendu::rendre(&ffmpeg, &original, &chemin_audio, &meta["edition"], rendu::Format::Opus)?;
+        let tmp = std::env::temp_dir().join(format!("atelier-export-{id}.wav"));
+        fs::write(&tmp, &audio_wav).map_err(|e| e.to_string())?;
+        let res = rendu::encoder(&ffmpeg, &tmp, &chemin_audio, rendu::Format::Opus);
+        let _ = fs::remove_file(&tmp);
+        res?;
     } else {
-        let wav = audio_wav.ok_or("ffmpeg absent : l'interface doit fournir le son (WAV)")?;
-        fs::write(&chemin_audio, wav).map_err(|e| e.to_string())?;
+        fs::write(&chemin_audio, &audio_wav).map_err(|e| e.to_string())?;
     }
     fs::write(&chemin_yaml, contenu).map_err(|e| e.to_string())?;
 
@@ -324,6 +334,36 @@ async fn publier(app: AppHandle) -> Result<Value, String> {
     Ok(json!({"branche": branche, "url": page, "fichiers": fichiers.len()}))
 }
 
+// ------------------------------------------------------------------ fond d'écran
+
+fn fichier_fond(app: &AppHandle) -> PathBuf {
+    stockage::dossier_extraits(app).parent().map(|p| p.join("fond.jpg")).unwrap_or_default()
+}
+
+/// Le fond d'écran choisi (image déjà réduite par l'interface), s'il y en a un.
+#[tauri::command]
+fn lire_fond(app: AppHandle) -> tauri::ipc::Response {
+    // vide = pas de fond d'écran
+    tauri::ipc::Response::new(fs::read(fichier_fond(&app)).unwrap_or_default())
+}
+
+#[tauri::command]
+fn ecrire_fond(app: AppHandle, octets: Vec<u8>) -> Result<(), String> {
+    if octets.len() > 15 * 1024 * 1024 {
+        return Err("image trop lourde".into());
+    }
+    fs::write(fichier_fond(&app), octets).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn retirer_fond(app: AppHandle) -> Result<(), String> {
+    let f = fichier_fond(&app);
+    if f.is_file() {
+        fs::remove_file(f).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 // ------------------------------------------------------------------ mises à jour
 
 /// Cherche une nouvelle version sur GitHub (Releases, fichier latest.json signé).
@@ -377,8 +417,11 @@ pub fn run() {
             nom_export,
             apercu_yaml,
             ouvrir_export,
-            apercu_traite,
+            source_traitee,
             ouvrir_dans_lecteur,
+            lire_fond,
+            ecrire_fond,
+            retirer_fond,
             ouvrir_son_exporte,
             exporter_extrait,
             publier

@@ -147,7 +147,7 @@ fn recevoir(app: &AppHandle, req: &mut Request) -> Result<String, String> {
         "outil": recues.get("outil").cloned().unwrap_or(Value::Null),
         "statut": "brouillon",
         "type": "phrase",
-        "edition": {"debut": 0.0, "fin": null, "debruitage": true, "volume": true},
+        "edition": {"version": 2, "debruitage": 40, "normaliser": true},
         "goun": "",
         "fr": "",
         "fr_literal": "",
