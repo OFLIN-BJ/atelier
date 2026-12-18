@@ -10,7 +10,7 @@
 //   mix               le montage : clips posés sur la piste, avec leur gain et leurs fondus
 //   graphe            mix → normalisation → volume général → sortie
 //
-// Un clip : { id, t, de, a, gain_db, fondu_in, fondu_out }
+// Un clip : { id, t, de, a, gain_db, fondu_in, fondu_out, inverse }
 //   t        position sur la piste (secondes du résultat)
 //   de, a    morceau de l'enregistrement d'origine (secondes de l'original)
 // À la vitesse v, le clip dure (a − de) / v sur la piste.
@@ -124,12 +124,14 @@ const Moteur = (() => {
     for (const c of edition.clips) {
       const N = Math.round(longueur(c) * r);
       const i0 = Math.round(c.t * r), s0 = Math.round((c.de / v) * r);
+      const sFin = Math.round((c.a / v) * r) - 1; // clip inversé : on part de la fin du morceau
       const g = avecGains ? dB(c.gain_db) : 1;
       const fi = Math.max(1, Math.round(Math.max(c.fondu_in || 0, ANTI_CLIC) * r));
       const fo = Math.max(1, Math.round(Math.max(c.fondu_out || 0, ANTI_CLIC) * r));
       for (let k = 0; k < N; k++) {
-        const s = s0 + k, o = i0 + k;
-        if (s >= d.length || o >= sortie.length) break;
+        const s = c.inverse ? sFin - k : s0 + k, o = i0 + k;
+        if (s < 0 || s >= d.length) continue;
+        if (o >= sortie.length) break;
         let w = g;
         if (k < fi) w *= Math.sin((k / fi) * Math.PI / 2);
         if (k > N - fo) w *= Math.sin(((N - k) / fo) * Math.PI / 2);
@@ -234,7 +236,7 @@ const Moteur = (() => {
     const tries = [...edition.clips].sort((x, y) => x.t - y.t);
     for (const c of tries) {
       if (t < c.t) return c.de;
-      if (t < c.t + longueur(c)) return c.de + (t - c.t) * v;
+      if (t < c.t + longueur(c)) return c.inverse ? c.a - (t - c.t) * v : c.de + (t - c.t) * v;
     }
     const der = tries[tries.length - 1];
     return der ? der.a : t;
@@ -243,7 +245,7 @@ const Moteur = (() => {
   function depuisOriginal(s) {
     const v = edition.vitesse || 1;
     const tries = [...edition.clips].sort((x, y) => x.t - y.t);
-    for (const c of tries) if (s >= c.de && s < c.a) return c.t + (s - c.de) / v;
+    for (const c of tries) if (s >= c.de && s < c.a) return c.t + (c.inverse ? c.a - s : s - c.de) / v;
     const suivant = [...edition.clips].filter((c) => c.de > s).sort((x, y) => x.de - y.de)[0];
     return suivant ? suivant.t : duree();
   }

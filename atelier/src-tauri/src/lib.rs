@@ -41,7 +41,7 @@ fn enregistrer_extrait(app: AppHandle, id: String, meta: Value) -> Result<Value,
     let dossier = stockage::dossier_extrait(&app, &id)?;
     let ancien = stockage::lire_meta(&dossier)?;
     let mut nouveau = meta;
-    for protege in ["id", "fichier", "type_mime", "recu_le", "source", "export", "publication", "duplique_de"] {
+    for protege in ["id", "fichier", "type_mime", "recu_le", "source", "export", "publication", "duplique_de", "partie_de"] {
         nouveau[protege] = ancien[protege].clone();
     }
     if ancien["statut"] == "publie" || ancien["statut"] == "exporte" {
@@ -52,38 +52,67 @@ fn enregistrer_extrait(app: AppHandle, id: String, meta: Value) -> Result<Value,
     Ok(nouveau)
 }
 
-/// Copie un extrait (même son d'origine) pour en transcrire une autre partie.
-/// La copie repart de l'enregistrement complet, sans transcription ni export.
-#[tauri::command]
-fn dupliquer_extrait(app: AppHandle, id: String) -> Result<Value, String> {
-    let dossier = stockage::dossier_extrait(&app, &id)?;
+/// Nouvel extrait qui partage le même son d'origine (copié dans son propre dossier),
+/// sans transcription, sans export : point de départ commun de « Dupliquer » et « Nouvelle entrée ».
+fn copie_vierge(app: &AppHandle, id: &str) -> Result<(PathBuf, Value), String> {
+    let dossier = stockage::dossier_extrait(app, id)?;
     let meta = stockage::lire_meta(&dossier)?;
     let nouvel = stockage::nouvel_id();
-    let cible = stockage::dossier_extraits(&app).join(&nouvel);
+    let cible = stockage::dossier_extraits(app).join(&nouvel);
     fs::create_dir_all(&cible).map_err(|e| e.to_string())?;
     let fichier = meta["fichier"].as_str().unwrap_or("original.webm").to_string();
     fs::copy(dossier.join(&fichier), cible.join(&fichier)).map_err(|e| e.to_string())?;
 
     let mut copie = meta.clone();
     if let Some(o) = copie.as_object_mut() {
-        for retire in ["export", "publication"] {
+        for retire in ["export", "publication", "partie_de"] {
             o.remove(retire);
         }
     }
     copie["id"] = json!(nouvel);
     copie["recu_le"] = json!(chrono::Local::now().to_rfc3339());
-    copie["duplique_de"] = json!(id);
     copie["statut"] = json!("brouillon");
     for vide in ["goun", "fr", "fr_literal", "note"] {
         copie[vide] = json!("");
     }
     copie["segmentation"] = json!([]);
+    Ok((cible, copie))
+}
+
+/// Copie un extrait (même son d'origine) pour en transcrire une autre partie.
+/// La copie repart de l'enregistrement complet, sans transcription ni export.
+#[tauri::command]
+fn dupliquer_extrait(app: AppHandle, id: String) -> Result<Value, String> {
+    let (cible, mut copie) = copie_vierge(&app, &id)?;
+    copie["duplique_de"] = json!(id);
     copie["edition"]["debut"] = json!(0.0);
     copie["edition"]["fin"] = Value::Null;
     copie["edition"]["silences"] = json!([]);
     copie["edition"]["pistes"] = Value::Null; // la copie repart de l'enregistrement complet
     copie["edition"]["clips"] = Value::Null;
     copie["edition"]["marqueurs"] = json!([]);
+    stockage::ecrire_meta(&cible, &copie)?;
+    Ok(copie)
+}
+
+/// Nouvelle entrée faite d'une portion de la piste : l'interface envoie le montage de cette portion
+/// (clips ramenés au début) et ses bornes dans l'enregistrement d'origine (`de`, `a`, en secondes).
+/// Le son d'origine reste entier : on peut toujours élargir la portion ou écouter l'original (W).
+#[tauri::command]
+fn nouvelle_entree(app: AppHandle, id: String, edition: Value, titre: String, de: f64, a: f64) -> Result<Value, String> {
+    let (cible, mut copie) = copie_vierge(&app, &id)?;
+    if let Some(o) = copie.as_object_mut() {
+        o.remove("duplique_de");
+    }
+    copie["partie_de"] = json!({"id": id, "de": de, "a": a});
+    copie["titre"] = json!(titre);
+    copie["edition"] = edition;
+    // le passage dans la vidéo source, pour le lien #t=… du YAML
+    if let Some(p) = copie["position_debut"].as_f64() {
+        let arrondi = |x: f64| (x * 10.0).round() / 10.0;
+        copie["position_debut"] = json!(arrondi(p + de));
+        copie["position_fin"] = json!(arrondi(p + a));
+    }
     stockage::ecrire_meta(&cible, &copie)?;
     Ok(copie)
 }
@@ -405,6 +434,7 @@ pub fn run() {
             enregistrer_extrait,
             supprimer_extrait,
             dupliquer_extrait,
+            nouvelle_entree,
             lire_reglages,
             ecrire_reglages,
             etat_ffmpeg,

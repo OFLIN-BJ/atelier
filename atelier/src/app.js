@@ -25,12 +25,17 @@ const virgule = (x, d = 1) => Number(x).toFixed(d).replace(".", ",");
 
 // ------------------------------------------------------------------ petits outils
 
-function toast(texte, erreur = false) {
+function toast(texte, erreur = false, bouton = null) {
   const t = document.createElement("div");
-  t.className = "toast" + (erreur ? " erreur" : "");
-  t.textContent = texte;
+  t.className = "toast" + (erreur ? " erreur" : "") + (bouton ? " avec-action" : "");
+  t.append(Object.assign(document.createElement("span"), { textContent: texte }));
+  if (bouton) {
+    const b = Object.assign(document.createElement("button"), { textContent: bouton.libelle });
+    b.onclick = () => { t.remove(); bouton.action(); };
+    t.append(b);
+  }
   $("toasts").append(t);
-  setTimeout(() => t.remove(), erreur ? 8000 : 3500);
+  setTimeout(() => t.remove(), erreur ? 8000 : bouton ? 7000 : 3500);
 }
 
 function echapper(s) {
@@ -139,6 +144,7 @@ function afficherListe() {
       `<span class="titre">${echapper(titreExtrait(m))}</span>` +
       `<span class="infos"><span>${echapper(s.plateforme || "?")}</span><span>${date}</span>` +
       (m.duplique_de ? `<span title="Copie d'un autre extrait">⧉</span>` : "") +
+      (m.partie_de ? `<span title="Passage tiré d'un autre extrait">✂</span>` : "") +
       `<span class="badge ${m.statut}">${LIBELLES[m.statut] || m.statut}</span></span>`;
     li.onclick = () => ouvrir(m.id);
     li.oncontextmenu = (e) => {
@@ -766,6 +772,32 @@ async function supprimer(id = etat.courant?.id) {
   }
 }
 
+// Nouvelle entrée : le passage sélectionné (ou les clips choisis) devient un extrait à part,
+// avec les mêmes effets. On reste sur l'enregistrement d'origine pour en découper d'autres.
+async function nouvelleEntree() {
+  if (!etat.courant?.edition || !Moteur.pret) return;
+  const p = Piste.portionPourEntree();
+  if (!p) return toast("Sélectionne d'abord un passage sur la piste (ou clique sur un clip).");
+  lireFormulaire();
+  $("enregistre").textContent = "…";
+  await enregistrerMaintenant();
+  const m = etat.courant;
+  const base = (m.titre || $("titre").placeholder || "Extrait").trim();
+  const n = etat.extraits.filter((x) => x.partie_de?.id === m.id).length + 1;
+  const titre = `${base} · partie ${n}`;
+  try {
+    const nouvelle = await invoke("nouvelle_entree", {
+      id: m.id, titre, de: p.de, a: p.a,
+      edition: { ...m.edition, clips: p.clips, marqueurs: p.marqueurs },
+    });
+    etat.extraits.unshift(nouvelle);
+    afficherListe();
+    toast(`« ${titre} » créée (${virgule(p.duree, 2)} s)`, false, { libelle: "Ouvrir", action: () => ouvrir(nouvelle.id) });
+  } catch (e) {
+    toast("Nouvelle entrée impossible : " + e, true);
+  }
+}
+
 async function dupliquer(id = etat.courant?.id) {
   if (!id) return;
   await enregistrerMaintenant();
@@ -853,6 +885,8 @@ function clavier(e) {
       case "v": return Piste.coller() || toast("Rien à coller."), true;
       case "delete": case "backspace": return (e.shiftKey ? Piste.supprimerResserrer() : Piste.supprimer()), true;
       case "m": return Piste.marqueur(), true;
+      case "n": return nouvelleEntree(), true;
+      case "i": return Piste.inverser() || toast("Sélectionne un passage ou un clip à inverser."), true;
       case "l": return basculerBoucle(), true;
       case "z": return e.shiftKey ? Piste.ajuster() : Piste.zoomSelection() || Piste.zoomer(2), true;
       case "+": case "=": return Piste.zoomer(1.5), true;
@@ -893,6 +927,7 @@ function brancher() {
     },
     ecouter: () => { if (Moteur.enLecture) Moteur.arreter(); lecturePause(); },
     basculerBoucle,
+    nouvelleEntree,
     info: (g, d) => { $("piste-info-g").textContent = g; $("piste-info-d").textContent = d; },
   });
   Moteur.surFin(() => majTransport());
@@ -909,6 +944,8 @@ function brancher() {
   $("t-ajuster").onclick = () => Piste.ajuster();
   $("t-annuler").onclick = () => Piste.annuler();
   $("t-retablir").onclick = () => Piste.retablir();
+  $("t-entree").onclick = nouvelleEntree;
+  $("t-inverser").onclick = () => Piste.inverser() || toast("Sélectionne un passage ou un clip à inverser.");
   $("t-diviser").onclick = () => Piste.diviser() || toast("Place le curseur sur un clip pour le diviser.");
   const w = $("t-original");
   w.addEventListener("pointerdown", (e) => { e.preventDefault(); appuyerW(e.shiftKey); });

@@ -319,7 +319,7 @@ em { font-style: normal; color: var(--discret); font-weight: 400; font-size: 11.
 .stat-accent .bouton { margin-top: 8px; height: 32px; }
 
 /* transport */
-.transport { display: flex; align-items: center; gap: 14px; padding: 10px 14px; }
+.transport { display: flex; align-items: center; gap: 10px; overflow: hidden; padding: 10px 14px; }
 .groupe-boutons { display: flex; align-items: center; gap: 4px; }
 .rond {
   width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--bord); background: var(--champ);
@@ -335,12 +335,20 @@ em { font-style: normal; color: var(--discret); font-weight: 400; font-size: 11.
 #t-temps { font: 600 22px var(--police-titre); letter-spacing: -.01em; min-width: 108px; }
 #t-total { color: var(--discret); font-size: 12px; }
 .pilule-original {
+  white-space: nowrap; flex: none;
   display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 8px 0 12px; border-radius: 99px;
   border: 1px solid var(--bord); background: var(--champ); cursor: pointer; font-weight: 600; font-size: 12.5px;
 }
 .pilule-original .ico { width: 16px; height: 16px; }
 .pilule-original.actif { background: var(--orange); color: #1b0f00; border-color: transparent; }
 .pilule-original.actif kbd { background: rgba(0, 0, 0, .15); color: inherit; border-color: transparent; }
+#t-entree { padding-left: 10px; }
+#t-entree:hover, .pilule-original:hover:not(.actif) { background: var(--carte-survol); }
+.toast.avec-action { display: flex; align-items: center; gap: 14px; pointer-events: auto; padding-right: 6px; }
+.toast.avec-action button { border: 0; border-radius: 99px; padding: 5px 14px; font-weight: 700; cursor: pointer; background: var(--accent); color: var(--accent-texte); }
+@media (max-width: 1480px) { .vumetre { display: none; } }
+@media (max-width: 1440px) { #t-entree span { display: none; } }
+@media (max-width: 1200px) { #t-original span { display: none; } }
 .vumetre { width: 160px; height: 22px; border-radius: 6px; }
 
 /* piste */

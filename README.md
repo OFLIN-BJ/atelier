@@ -43,6 +43,9 @@ débruitage, volume égalisé, export en `.ogg` Opus. Sinon il découpe lui-mêm
    - **Écoute** : `Espace`, `L` pour boucler la sélection. **`W` maintenu = l'original brut** capturé,
      au même moment de la phrase ; `Maj+W` = sans les effets.
    - **Effets** (curseurs) : volume, débruitage et vitesse (ffmpeg), volume égalisé ; gain et fondus par clip.
+   - **Nouvelle entrée** (`N`, ou clic droit sur la sélection) : le passage sélectionné devient un
+     nouvel extrait à monter, transcrire et exporter à part ; on reste sur l'enregistrement d'origine.
+   - **Inverser** (`I`) : la sélection ou le clip est lu à l'envers (clic droit → « Remettre à l'endroit »).
    - `?` affiche tous les raccourcis. Annuler / rétablir : `Ctrl+Z` / `Ctrl+Y`.
    - Thème noir pur ou blanc, fond d'écran au choix et cartes en verre dépoli (Réglages).
 3. Écrire la transcription (palette ɛ ɔ ẹ ọ ɖ et tons), **Découper la transcription** : chaque mot

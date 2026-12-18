@@ -1,6 +1,8 @@
 // piste.js — la piste de montage, façon BandLab : règle, zoom, clips qu'on coupe, déplace,
 // rogne et fond, sélection de plage, aimant, marqueurs, presse-papiers, annuler / rétablir.
 //
+// Un clip peut être « inversé » (inverse: true) : son morceau d'original est lu à l'envers.
+//
 // Souris :
 //   en-tête du clip        glisser = déplacer (avec les autres clips choisis)
 //   bords du clip          glisser = rogner
@@ -113,16 +115,25 @@ const Piste = (() => {
 
   // Coupe un clip à l'instant t (strictement à l'intérieur) : [gauche, droite]
   function trancher(c, t) {
-    const coupe = R(c.de + (t - c.t) * vitesse);
+    const k = (t - c.t) * vitesse;
+    if (c.inverse) {
+      // lu à l'envers : la partie de gauche est la FIN du morceau d'original
+      const coupe = R(c.a - k);
+      return [{ ...c, de: coupe, fondu_out: 0 }, { ...c, id: nouvelId(), t: R(t), a: coupe, fondu_in: 0 }];
+    }
+    const coupe = R(c.de + k);
     const g = { ...c, a: coupe, fondu_out: 0 };
     const d = { ...c, id: nouvelId(), t: R(t), de: coupe, fondu_in: 0 };
     return [g, d];
   }
 
   function portion(c, a, b) {
+    const [de, fin_] = c.inverse
+      ? [c.a - (b - c.t) * vitesse, c.a - (a - c.t) * vitesse]
+      : [c.de + (a - c.t) * vitesse, c.de + (b - c.t) * vitesse];
     return {
       ...c, t: R(a),
-      de: R(c.de + (a - c.t) * vitesse), a: R(c.de + (b - c.t) * vitesse),
+      de: R(de), a: R(fin_),
       fondu_in: a > c.t + 1e-4 ? 0 : c.fondu_in, fondu_out: b < fin(c) - 1e-4 ? 0 : c.fondu_out,
     };
   }
@@ -188,6 +199,31 @@ const Piste = (() => {
       pressePapiers = { clips: sel.map((c) => ({ ...c, t: R(c.t - m) })), duree: Math.max(...sel.map(fin)) - m };
     } else return false;
     return pressePapiers.clips.length > 0;
+  }
+
+  // La portion à sortir en nouvelle entrée : la plage sélectionnée, sinon les clips choisis.
+  // Les clips sont ramenés au début ; de / a = bornes dans l'enregistrement d'origine.
+  function portionPourEntree() {
+    let parts, a, b;
+    if (selection) {
+      ({ a, b } = selection);
+      parts = clips
+        .filter((c) => Math.min(fin(c), b) - Math.max(c.t, a) > 0.005)
+        .map((c) => portion(c, Math.max(c.t, a), Math.min(fin(c), b)));
+    } else if (choisis.size) {
+      parts = clipsChoisis().map((c) => ({ ...c }));
+      a = Math.min(...parts.map((c) => c.t));
+      b = Math.max(...parts.map(fin));
+    } else return null;
+    if (!parts.length) return null;
+    const depart = Math.min(...parts.map((c) => c.t));
+    return {
+      clips: parts.map((c) => ({ ...c, id: nouvelId(), t: R(c.t - depart) })),
+      marqueurs: marqueurs.filter((m) => m >= depart && m <= b).map((m) => R(m - depart)),
+      de: Math.min(...parts.map((c) => c.de)),
+      a: Math.max(...parts.map((c) => c.a)),
+      duree: b - depart,
+    };
   }
 
   function supprimer() {
@@ -269,6 +305,27 @@ const Piste = (() => {
       clips.push(...copies);
       choisis = new Set(copies.map((c) => c.id));
       ecraser(choisis);
+    });
+    return true;
+  }
+
+  // Inverser : la plage (ou les clips choisis) est lue à l'envers, et ses clips en miroir
+  function inverser() {
+    let a, b;
+    if (selection) ({ a, b } = selection);
+    else if (choisis.size) { const s = clipsChoisis(); a = Math.min(...s.map((c) => c.t)); b = Math.max(...s.map(fin)); }
+    else return false;
+    if (!clips.some((c) => Math.min(fin(c), b) - Math.max(c.t, a) > 0.005)) return false;
+    action(() => {
+      couperA(a);
+      couperA(b);
+      for (const c of clips) {
+        if (c.t < a - 1e-4 || fin(c) > b + 1e-4) continue;
+        c.t = R(a + (b - fin(c)));
+        c.inverse = !c.inverse;
+        [c.fondu_in, c.fondu_out] = [c.fondu_out, c.fondu_in];
+      }
+      marqueurs = marqueurs.map((m) => (m > a && m < b ? R(a + b - m) : m));
     });
     return true;
   }
@@ -470,18 +527,24 @@ const Piste = (() => {
         geste.bouge = true;
         const o = geste.origine, c = geste.c;
         let nt = aimanter(t, cibles(new Set([c.id])), sans).t;
-        nt = borne(nt, o.t - o.de / vitesse, fin(o) - 0.02);
-        nt = Math.max(0, nt);
+        const marge = o.inverse ? (Moteur.dureeOriginal - o.a) / vitesse : o.de / vitesse;
+        nt = Math.max(0, borne(nt, o.t - marge, fin(o) - 0.02));
         c.t = R(nt);
-        c.de = R(o.de + (nt - o.t) * vitesse);
+        if (o.inverse) c.a = R(o.a - (nt - o.t) * vitesse);
+        else c.de = R(o.de + (nt - o.t) * vitesse);
         break;
       }
       case "bord-d": {
         geste.bouge = true;
         const o = geste.origine, c = geste.c;
         let nf = aimanter(t, cibles(new Set([c.id])), sans).t;
-        nf = borne(nf, o.t + 0.02, o.t + (Moteur.dureeOriginal - o.de) / vitesse);
-        c.a = R(o.de + (nf - o.t) * vitesse);
+        if (o.inverse) {
+          nf = borne(nf, o.t + 0.02, o.t + o.a / vitesse);
+          c.de = R(o.a - (nf - o.t) * vitesse);
+        } else {
+          nf = borne(nf, o.t + 0.02, o.t + (Moteur.dureeOriginal - o.de) / vitesse);
+          c.a = R(o.de + (nf - o.t) * vitesse);
+        }
         break;
       }
       case "fondu-in": {
@@ -593,12 +656,15 @@ const Piste = (() => {
       });
       return M.ouvrir(e.clientX, e.clientY, [
         { titre: choisis.size > 1 ? `${choisis.size} clips` : `Clip · ${len(c).toFixed(2).replace(".", ",")} s` },
+        { libelle: choisis.size > 1 ? "Nouvelle entrée avec ces clips" : "Nouvelle entrée avec ce clip", raccourci: "N", action: () => rappels.nouvelleEntree() },
+        "-",
         { libelle: "Diviser ici", raccourci: "D", action: () => diviser(t) },
         { libelle: "Copier", raccourci: "C", action: copier },
         { libelle: "Couper", raccourci: "X", action: couper },
         { libelle: "Coller ici", raccourci: "V", desactive: !pressePapiers, action: () => coller(t) },
         { libelle: "Dupliquer", raccourci: "Ctrl+D", action: dupliquer },
         "-",
+        { libelle: c.inverse ? "Remettre à l'endroit" : "Inverser (lire à l'envers)", raccourci: "I", action: inverser },
         { element: fader.el },
         { libelle: "Retirer les fondus", desactive: !(c.fondu_in || c.fondu_out), action: () => action(() => { for (const k of clipsChoisis()) k.fondu_in = k.fondu_out = 0; }) },
         "-",
@@ -609,12 +675,15 @@ const Piste = (() => {
     if (dansSel) {
       return M.ouvrir(e.clientX, e.clientY, [
         { titre: `Sélection · ${(selection.b - selection.a).toFixed(2).replace(".", ",")} s` },
+        { libelle: "Nouvelle entrée avec la sélection", raccourci: "N", action: () => rappels.nouvelleEntree() },
+        "-",
         { libelle: "Écouter la sélection", raccourci: "Espace", action: () => rappels.ecouter() },
         { libelle: boucle ? "Arrêter la boucle" : "Écouter en boucle", raccourci: "L", action: () => rappels.basculerBoucle() },
         { libelle: "Zoomer sur la sélection", raccourci: "Z", action: zoomSelection },
         "-",
         { libelle: "Copier", raccourci: "C", action: copier },
         { libelle: "Couper", raccourci: "X", action: couper },
+        { libelle: "Inverser (lire à l'envers)", raccourci: "I", action: inverser },
         { libelle: "Diviser aux deux bords", action: () => action(() => { couperA(selection.a); couperA(selection.b); }) },
         { libelle: "Garder seulement la sélection", action: garderSelection },
         "-",
@@ -700,7 +769,8 @@ const Piste = (() => {
       g2d.globalAlpha = 0.85;
       g2d.font = `600 11px ${couleurs.police}`;
       const g = c.gain_db ? ` · ${c.gain_db > 0 ? "+" : ""}${c.gain_db.toFixed(1).replace(".", ",")} dB` : "";
-      g2d.fillText(`Clip ${indice + 1} · ${len(c).toFixed(2).replace(".", ",")} s${g}`, Math.max(x0 + Math.max(18, c.fondu_in * pps + 14), 8), y0 + 14);
+      const inv = c.inverse ? " · ⇄ inversé" : "";
+      g2d.fillText(`Clip ${indice + 1} · ${len(c).toFixed(2).replace(".", ",")} s${g}${inv}`, Math.max(x0 + Math.max(18, c.fondu_in * pps + 14), 8), y0 + 14);
       g2d.globalAlpha = 1;
     }
     // forme d'onde (ce qu'on entend : gain du clip, fondus, volume général)
@@ -712,7 +782,8 @@ const Piste = (() => {
     for (let px = xa; px < xb; px++) {
       const t0 = T(px) - c.t, t1 = T(px + 1) - c.t;
       if (t1 <= 0 || t0 >= len(c)) continue;
-      const [mn, mx] = Moteur.crete(c.de / v + Math.max(0, t0), c.de / v + Math.min(len(c), t1));
+      const l0 = Math.max(0, t0), l1 = Math.min(len(c), t1);
+      const [mn, mx] = c.inverse ? Moteur.crete(c.a / v - l1, c.a / v - l0) : Moteur.crete(c.de / v + l0, c.de / v + l1);
       const w = echelle * enveloppe(c, (t0 + t1) / 2);
       const haut1 = Math.min(hc / 2, mx * w), bas1 = Math.max(-hc / 2, mn * w);
       g2d.fillRect(px, milieu - haut1, 1, Math.max(1, haut1 - bas1));
@@ -952,8 +1023,8 @@ const Piste = (() => {
   }
 
   return {
-    init, charger, definirVitesse, dessiner, suivre, lireCouleurs, fmt,
-    diviser, copier, couper, coller, supprimer, supprimerResserrer, garderSelection, dupliquer, insererSilence,
+    init, charger, definirVitesse, dessiner, suivre, lireCouleurs, fmt, portionPourEntree,
+    diviser, copier, couper, coller, inverser, supprimer, supprimerResserrer, garderSelection, dupliquer, insererSilence,
     toutSelectionner, deselectionner, marqueur, annuler, retablir, reglerClip,
     zoomer, ajuster, zoomSelection,
     definirGainVue(g) { gainVue = g; dessiner(); },
