@@ -176,15 +176,108 @@ fn dictionnaire_local(app: AppHandle) -> Option<String> {
     fs::read_to_string(depot::dossier_copie(&app).join("dist").join("v1").join("dictionnaire.json")).ok()
 }
 
+/// Une entrée du dictionnaire à écrire : le mot proposé, son identifiant, son chemin dans le dépôt.
+struct Entree {
+    mot: export::MotPropose,
+    id: String,
+    yaml: String,
+}
+
+/// Donne un identifiant à chaque mot proposé, sans jamais reprendre un identifiant déjà pris :
+/// ni dans gunble (dernier main), ni dans les exports en attente, ni par un autre extrait.
+/// Un mot déjà exporté par cette fiche garde son identifiant.
+fn plan_entrees(app: &AppHandle, meta: &Value) -> Result<Vec<Entree>, String> {
+    use std::collections::HashSet;
+    let langue = meta["langue"].as_str().unwrap_or("gun").to_string();
+    let mots = export::mots_proposes(meta)?;
+    if mots.is_empty() {
+        return Ok(Vec::new());
+    }
+    let dossier = export::dossier_entrees(&langue);
+    let prefixe = export::prefixe_entree(&langue);
+    let tige = |n: &str| n.trim_end_matches(".yaml").trim_end_matches(".yml").to_string();
+    let mien: Vec<(String, String)> = meta["export"]["entrees"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|e| Some((e["forme"].as_str()?.to_string(), e["id"].as_str()?.to_string())))
+        .chain(
+            // fiche de type « mot » : son entrée est l'export principal
+            meta["export"]["id_phrase"].as_str().filter(|i| i.starts_with(&format!("{prefixe}-"))).map(|i| (texte_meta(meta, "goun"), i.to_string())),
+        )
+        .collect();
+    let mes_ids: HashSet<String> = mien.iter().map(|(_, i)| i.clone()).collect();
+    let mut pris: HashSet<String> = depot::noms_distants(app, &dossier).iter().map(|n| tige(n)).collect();
+    if let Ok(l) = fs::read_dir(depot::dossier_export(app).join(&dossier)) {
+        pris.extend(l.flatten().map(|f| tige(&f.file_name().to_string_lossy())).filter(|i| !mes_ids.contains(i)));
+    }
+    if let Ok(l) = fs::read_dir(stockage::dossier_extraits(app)) {
+        for d in l.flatten() {
+            if let Ok(m) = stockage::lire_meta(&d.path()) {
+                if m["id"] == meta["id"] {
+                    continue;
+                }
+                for e in m["export"]["entrees"].as_array().cloned().unwrap_or_default() {
+                    if let Some(i) = e["id"].as_str() {
+                        pris.insert(i.to_string());
+                    }
+                }
+                if let Some(i) = m["export"]["id_phrase"].as_str() {
+                    pris.insert(i.to_string());
+                }
+            }
+        }
+    }
+    let mut res = Vec::new();
+    for mot in mots {
+        let base = Some(export::ascii_mot(&mot.forme)).filter(|b| !b.is_empty()).unwrap_or_else(|| "mot".into());
+        let debut = format!("{prefixe}-{base}-");
+        let deja = mien.iter().find(|(f, i)| f.trim() == mot.forme.trim() && i.starts_with(&debut)).map(|(_, i)| i.clone());
+        let id = match deja.filter(|i| !pris.contains(i)) {
+            Some(i) => i,
+            None => (1..1000).map(|n| format!("{debut}{n:03}")).find(|i| !pris.contains(i)).ok_or("plus d'identifiant libre")?,
+        };
+        pris.insert(id.clone());
+        res.push(Entree { yaml: format!("{dossier}/{id}.yaml"), id, mot });
+    }
+    Ok(res)
+}
+
+fn texte_meta(meta: &Value, champ: &str) -> String {
+    meta[champ].as_str().unwrap_or("").trim().to_string()
+}
+
+/// Son d'un mot (fiche de type « mot ») : chemin dans le dépôt, et chemin vu depuis audio/ pour l'entrée.
+fn audio_entree(langue: &str, id: &str, ext: &str) -> (String, String) {
+    let depuis_audio = if langue == "gun" { format!("entries/{id}.{ext}") } else { format!("{langue}/entries/{id}.{ext}") };
+    (format!("audio/{depuis_audio}"), depuis_audio)
+}
+
 /// Le YAML tel qu'il sera exporté, calculé à partir de la fiche en cours (aperçu en direct).
 #[tauri::command]
 fn apercu_yaml(app: AppHandle, meta: Value) -> Result<String, String> {
     let r = stockage::lire_reglages(&app);
-    let id_phrase = export::identifiant(&meta);
     let langue = meta["langue"].as_str().unwrap_or("gun").to_string();
     let ext = if outils::etat_ffmpeg(&outils::chemin_ffmpeg(&r.ffmpeg))["opus"].as_bool().unwrap_or(false) { "ogg" } else { "wav" };
-    let (_, rel_audio) = export::chemins(&langue, &id_phrase, ext);
-    export::yaml(&meta, &id_phrase, &rel_audio, &r.contributeur)
+    if meta["type"] == "mot" {
+        let mut e = plan_entrees(&app, &meta)?.into_iter().next().ok_or("écris le mot et son sens")?;
+        e.mot.audio = Some(audio_entree(&langue, &e.id, ext).1);
+        return Ok(format!("# {}\n{}", e.yaml, export::yaml_entree(&meta, &e.id, &langue, &e.mot, &r.contributeur)?));
+    }
+    let id_phrase = export::identifiant(&meta);
+    let (rel_yaml, rel_audio) = export::chemins(&langue, &id_phrase, ext);
+    let mut texte = format!("# {rel_yaml}\n{}", export::yaml(&meta, &id_phrase, &rel_audio, &r.contributeur)?);
+    match plan_entrees(&app, &meta) {
+        Ok(entrees) => {
+            for e in entrees {
+                let y = export::yaml_entree(&meta, &e.id, &langue, &e.mot, &r.contributeur)?;
+                texte.push_str(&format!("\n# ─────────────── mot proposé : {} ───────────────\n{y}", e.yaml));
+            }
+        }
+        Err(e) => texte.push_str(&format!("\n# ⚠ Mots proposés : {e}\n")),
+    }
+    Ok(texte)
 }
 
 /// Ouvre l'explorateur sur le fichier exporté (ou sur le dossier d'export).
@@ -201,7 +294,12 @@ fn ouvrir_export(app: AppHandle, chemin: Option<String>) -> Result<(), String> {
 
 /// Nom que portera le fichier exporté, pour l'afficher pendant qu'on écrit le titre.
 #[tauri::command]
-fn nom_export(meta: Value) -> String {
+fn nom_export(app: AppHandle, meta: Value) -> String {
+    if meta["type"] == "mot" {
+        if let Ok(Some(e)) = plan_entrees(&app, &meta).map(|v| v.into_iter().next()) {
+            return e.id;
+        }
+    }
     export::identifiant(&meta)
 }
 
@@ -326,13 +424,25 @@ async fn exporter_extrait(app: AppHandle, id: String, audio_wav: Vec<u8>) -> Res
     if !langue.chars().all(|c| c.is_ascii_lowercase()) {
         return Err("code de langue invalide".into());
     }
-    let id_phrase = export::identifiant(&meta);
     let ffmpeg = outils::chemin_ffmpeg(&r.ffmpeg);
     let avec_ffmpeg = outils::etat_ffmpeg(&ffmpeg)["opus"].as_bool().unwrap_or(false);
     let ext = if avec_ffmpeg { "ogg" } else { "wav" };
-    let (rel_yaml, rel_audio) = export::chemins(&langue, &id_phrase, ext);
+    let mut entrees = plan_entrees(&app, &meta)?;
 
-    let contenu = export::yaml(&meta, &id_phrase, &rel_audio, &r.contributeur)?;
+    // Type « mot » : l'extrait devient une entrée du dictionnaire (avec son son) ;
+    // sinon c'est une phrase, et ses mots nouveaux deviennent des entrées proposées.
+    let (id_phrase, rel_yaml, rel_audio, contenu) = if meta["type"] == "mot" {
+        let mut e = entrees.remove(0);
+        let (rel_audio, depuis_audio) = audio_entree(&langue, &e.id, ext);
+        e.mot.audio = Some(depuis_audio);
+        let y = export::yaml_entree(&meta, &e.id, &langue, &e.mot, &r.contributeur)?;
+        (e.id, e.yaml, rel_audio, y)
+    } else {
+        let id_phrase = export::identifiant(&meta);
+        let (rel_yaml, rel_audio) = export::chemins(&langue, &id_phrase, ext);
+        let y = export::yaml(&meta, &id_phrase, &rel_audio, &r.contributeur)?;
+        (id_phrase, rel_yaml, rel_audio, y)
+    };
     let chemin_audio = depot.join(&rel_audio);
     let chemin_yaml = depot.join(&rel_yaml);
     for f in [&chemin_audio, &chemin_yaml] {
@@ -361,6 +471,25 @@ async fn exporter_extrait(app: AppHandle, id: String, audio_wav: Vec<u8>) -> Res
     }
     fs::write(&chemin_yaml, contenu).map_err(|e| e.to_string())?;
 
+    // les mots proposés
+    let mut liste_entrees = Vec::new();
+    for e in &entrees {
+        let f = depot.join(&e.yaml);
+        if let Some(p) = f.parent() {
+            fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        }
+        fs::write(&f, export::yaml_entree(&meta, &e.id, &langue, &e.mot, &r.contributeur)?).map_err(|e| e.to_string())?;
+        liste_entrees.push(json!({"forme": e.mot.forme, "id": e.id, "yaml": e.yaml, "sens": e.mot.sens_fr}));
+    }
+    // mots qui ne sont plus proposés (retirés, renommés) : retirés de l'attente
+    for ancien in meta["export"]["entrees"].as_array().cloned().unwrap_or_default() {
+        if let Some(y) = ancien["yaml"].as_str() {
+            if !entrees.iter().any(|e| e.yaml == y) && y != rel_yaml {
+                let _ = fs::remove_file(depot.join(y));
+            }
+        }
+    }
+
     // Ancien export sous un autre nom (titre changé, .wav → .ogg…) : on le retire de l'attente.
     for (cle, nouveau) in [("audio", &rel_audio), ("yaml", &rel_yaml)] {
         if let Some(ancien) = meta["export"][cle].as_str() {
@@ -375,6 +504,7 @@ async fn exporter_extrait(app: AppHandle, id: String, audio_wav: Vec<u8>) -> Res
         "yaml": rel_yaml,
         "audio": rel_audio,
         "edition": meta["edition"].clone(),
+        "entrees": liste_entrees,
         "le": chrono::Local::now().to_rfc3339()
     });
     stockage::ecrire_meta(&dossier, &meta)?;
@@ -395,11 +525,11 @@ async fn publier(app: AppHandle) -> Result<Value, String> {
         .collect();
     let mut fichiers: Vec<String> = Vec::new();
     for (_, m) in &extraits {
-        for cle in ["yaml", "audio"] {
-            if let Some(f) = m["export"][cle].as_str() {
-                if export.join(f).is_file() {
-                    fichiers.push(f.to_string());
-                }
+        let mots = m["export"]["entrees"].as_array().cloned().unwrap_or_default();
+        let proposes = mots.iter().filter_map(|e| e["yaml"].as_str().map(str::to_string));
+        for f in ["yaml", "audio"].iter().filter_map(|c| m["export"][*c].as_str().map(str::to_string)).chain(proposes) {
+            if export.join(&f).is_file() {
+                fichiers.push(f);
             }
         }
     }

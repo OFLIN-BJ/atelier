@@ -393,7 +393,7 @@ em { font-style: normal; color: var(--discret); font-weight: 400; font-size: 11.
 .eq-outils select { font-size: 12px; padding: 3px 8px; }
 #place-normaliser .interrupteur, #place-eq-actif .interrupteur { font-size: 12px; gap: 8px; }
 .eq-outils select { max-width: 140px; }
-.grille.transcription { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.grille.transcription { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); }
 .grille.fichier { grid-template-columns: minmax(0, 1fr) 280px; }
 .vide-petit { color: var(--discret); font-size: 12.5px; margin: 6px 0 0; }
 .sortie { display: flex; flex-direction: column; gap: 8px; }
@@ -466,6 +466,13 @@ table.mots { width: 100%; border-collapse: collapse; }
 .mots th { text-align: left; font-size: 11px; font-weight: 600; color: var(--discret); padding: 0 6px 6px; position: sticky; top: 0; }
 .mots td { padding: 3px; }
 .mots td input, .mots td select { width: 100%; padding: 5px 8px; border-radius: 9px; font-size: 12.5px; }
+.mots td select[data-champ="pos"]:disabled { opacity: .35; }
+.etat-mot { font-size: 11px; font-weight: 700; padding: 2px 9px; border-radius: 99px; white-space: nowrap; background: var(--champ); color: var(--discret); }
+.etat-mot.mot { background: var(--accent-doux); color: var(--accent); }
+.etat-mot.sens { background: color-mix(in srgb, var(--orange) 18%, transparent); color: var(--orange); }
+.etat-mot.vide { opacity: .7; }
+.ligne-mot { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+#mots-bilan { font-size: 11.5px; }
 .mots td button { width: 28px; height: 28px; border: 0; border-radius: 9px; background: none; color: var(--discret); cursor: pointer; }
 .mots td button:hover { background: var(--carte-survol); color: var(--rouge); }
 
@@ -537,3 +544,9 @@ table.mots { width: 100%; border-collapse: collapse; }
 .pop { -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: 0 18px 50px rgba(0, 0, 0, .4); }
 :root[data-theme="sombre"] .pop { background: #161616; }
 :root[data-theme="clair"] .pop { background: #fff; }
+table.mots { table-layout: fixed; }
+.mots th:nth-child(1) { width: 18%; } .mots th:nth-child(2) { width: 25%; } .mots th:nth-child(3) { width: 27%; }
+.mots th:nth-child(4) { width: 17%; } .mots th:nth-child(5) { width: 92px; } .mots th:nth-child(6) { width: 32px; }
+.mots td select { text-overflow: ellipsis; }
+.mots td select { padding: 5px 2px 5px 6px; border-radius: 9px; font-size: 12px; }
+.mots td input { padding: 5px 7px; }

@@ -57,6 +57,12 @@ débruitage, volume égalisé, export en `.ogg` Opus. Sinon il découpe lui-mêm
    - Thème noir pur ou blanc, fond d'écran au choix et cartes en verre dépoli (Réglages).
 3. Écrire la transcription (palette ɛ ɔ ẹ ọ ɖ et tons), **Découper la transcription** : chaque mot
    est relié à son entrée du dictionnaire quand elle existe. Ajouter la traduction.
+   **Mots proposés au dictionnaire** : dans le tableau « Mots », chaque mot reçoit un état. *Nouveau mot*
+   (entrée « aucune » et un sens écrit) et *nouveau sens* (le mot existe, mais pas avec ce sens) deviennent,
+   à l'export, des entrées `data/entries/goun-<mot>-<nnn>.yaml` en `status: proposed` (choisir la catégorie),
+   que les locuteurs valident ou rejettent dans l'application Gunble. Un nouveau sens est relié à l'entrée
+   existante (`related_entries`). Le type **mot** fait de l'extrait entier une entrée, avec son son
+   (`audio/entries/<id>.ogg`).
 4. **Exporter vers gunble** prépare `data/phrases/<id>.yaml` et `audio/phrases/<id>.ogg`. Le titre de
    l'extrait (en haut, modifiable) donne son nom au fichier. Sous la fiche, l'aperçu montre en direct
    le YAML qui sera exporté ; « Ouvrir dans l'explorateur » montre le vrai fichier. Avec la mise à jour

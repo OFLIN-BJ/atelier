@@ -6,6 +6,7 @@ const Dictionnaire = (() => {
   const URL_CDN = "https://cdn.jsdelivr.net/gh/OFLIN-BJ/gunble@main/dist/v1/dictionnaire.json";
   let entrees = [];
   let parForme = new Map();
+  let parIdent = new Map();
 
   // Comparaison sans tons ni points souscrits : « akuɛ́ », « akuẹ » et « akue » se retrouvent.
   function normaliser(s) {
@@ -19,6 +20,7 @@ const Dictionnaire = (() => {
   function indexer(donnees) {
     entrees = (donnees.entrees || []).filter((e) => e && e.mot);
     parForme = new Map();
+    parIdent = new Map(entrees.map((e) => [e.id, e]));
     for (const e of entrees) {
       for (const f of [e.mot, ...(e.variantes || [])]) {
         const n = normaliser(f);
@@ -79,5 +81,15 @@ const Dictionnaire = (() => {
     return scores.sort((a, b) => b[0] - a[0]).slice(0, max).map((x) => x[1]);
   }
 
-  return { charger, chercher, pourForme, sensFr, normaliser, get taille() { return entrees.length; } };
+  // Le sens proposé est-il déjà connu pour cette entrée ? (comparaison sans accents ni ponctuation)
+  function sensConnu(e, sens) {
+    const n = (x) => (x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+    const g = n(sens);
+    if (!g) return true;
+    return (e.sens || []).some((s) => (s.fr || "").split(/[;,/()]/).map(n).filter(Boolean)
+      .some((p) => p === g || ` ${p} `.includes(` ${g} `) || ` ${g} `.includes(` ${p} `)));
+  }
+
+  return { charger, chercher, pourForme, sensFr, normaliser, sensConnu, parId: (id) => parIdent.get(id), get taille() { return entrees.length; } };
 })();

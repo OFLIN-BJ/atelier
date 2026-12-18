@@ -185,24 +185,28 @@
                     <option value="bba">bariba (bba)</option><option value="tbz">ditammari (tbz)</option>
                   </select>
                   <select id="type" title="Type">
-                    <option>phrase</option><option>expression</option><option>proverbe</option>
+                    <option>phrase</option><option value="mot">mot</option><option>expression</option><option>proverbe</option>
                     <option>dialogue</option><option>vers</option><option>strophe</option>
                   </select>
                 </div>
               </div>
               <textarea id="goun" rows="2" placeholder="Ce qui est dit, en gun" spellcheck="false"></textarea>
+              <div id="ligne-mot" class="ligne-mot" hidden>
+                <select id="categorie" title="Catégorie du mot"></select>
+                <span id="mot-etat" class="etat-mot"></span>
+              </div>
               <div id="palette" class="palette" title="Insérer un caractère"></div>
-              <label class="champ"><span>Traduction</span><textarea id="fr" rows="2" placeholder="Traduction française"></textarea></label>
+              <label class="champ"><span id="libelle-fr">Traduction</span><textarea id="fr" rows="2" placeholder="Traduction française"></textarea></label>
               <div class="deux">
                 <label class="champ"><span>Mot à mot <em>facultatif</em></span><input id="fr_literal"></label>
                 <label class="champ"><span>Note, contexte, usage <em>facultatif</em></span><input id="note"></label>
               </div>
             </div>
             <div class="carte">
-              <div class="carte-entete"><h3>Mots</h3><button id="decouper" class="bouton verre petit"><i data-ico="ciseaux"></i><span>Découper la transcription</span></button></div>
+              <div class="carte-entete"><div><h3>Mots</h3><span id="mots-bilan" class="discret"></span></div><button id="decouper" class="bouton verre petit"><i data-ico="ciseaux"></i><span>Découper la transcription</span></button></div>
               <div class="table-defile">
                 <table class="mots">
-                  <thead><tr><th>Forme</th><th>Entrée du dictionnaire</th><th>Glose (fr)</th><th></th></tr></thead>
+                  <thead><tr><th>Forme</th><th>Entrée du dictionnaire</th><th>Sens (fr)</th><th>Catégorie</th><th></th><th></th></tr></thead>
                   <tbody id="mots"></tbody>
                 </table>
               </div>

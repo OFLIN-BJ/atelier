@@ -22,6 +22,17 @@ const LIBELLES = { brouillon: "brouillon", exporte: "exporté", publie: "publié
 const CARACTERES = ["ɛ", "ɔ", "ẹ", "ọ", "ṣ", "ɖ", "ŋ", "ɣ", "ʋ", "́", "̀", "̂", "̌", "̃", "̣"];
 // signes qui se posent sur la lettre juste avant (tons, nasale, point en dessous)
 const NOMS_TONS = { "́": "ton haut ´", "̀": "ton bas `", "̂": "ton descendant ^", "̌": "ton montant ˇ", "̃": "nasale ~", "̣": "point en dessous ." };
+const CATEGORIES = ["nom", "nom_propre", "verbe", "adjectif", "adverbe", "pronom", "conjonction", "préposition",
+  "postposition", "interjection", "numéral", "déterminant", "particule", "idéophone", "locution"];
+const LIB_CAT = { nom_propre: "nom propre" };
+const optionsCategories = () => `<option value="">catégorie…</option>` +
+  CATEGORIES.map((c) => `<option value="${c}">${LIB_CAT[c] || c}</option>`).join("");
+const ETATS = {
+  mot: ["nouveau mot", "Sera proposé au dictionnaire (fichier goun-….yaml), à valider dans l'appli Gunble"],
+  sens: ["nouveau sens", "Le mot existe, mais pas avec ce sens : proposé comme nouvelle entrée, à valider dans l'appli Gunble"],
+  connu: ["connu", "Déjà dans le dictionnaire avec ce sens"],
+  vide: ["sens à donner", "Écris son sens en français pour le proposer au dictionnaire"],
+};
 const virgule = (x, d = 1) => Number(x).toFixed(d).replace(".", ",");
 
 // ------------------------------------------------------------------ petits outils
@@ -319,6 +330,7 @@ function remplirFormulaire() {
   $("type").value = m.type || "phrase";
   afficherStatut();
   afficherMots();
+  majTypeMot();
 }
 
 function afficherStatut() {
@@ -771,6 +783,58 @@ async function remplirMicros() {
 
 // ------------------------------------------------------------------ mots et dictionnaire
 
+// Nouveau mot, nouveau sens d'un mot connu, ou déjà connu ?
+function etatMot(forme, entree, sens) {
+  if (!entree) return (sens || "").trim() ? "mot" : "vide";
+  const e = Dictionnaire.parId(entree);
+  if (!e) return "connu";
+  return Dictionnaire.sensConnu(e, sens) ? "connu" : "sens";
+}
+
+function majEtatSegment(seg) {
+  const etat = etatMot(seg.form, seg.entry, seg.gloss_fr);
+  seg.proposer = etat === "vide" ? "" : etat;
+  const e = seg.entry ? Dictionnaire.parId(seg.entry) : null;
+  seg.lie_mot = e?.mot || "";
+  if (etat === "sens" && !seg.pos && CATEGORIES.includes(e?.categorie)) seg.pos = e.categorie;
+  return etat;
+}
+
+function badgeEtat(el, etat) {
+  el.className = "etat-mot " + etat;
+  el.textContent = ETATS[etat][0];
+  el.title = ETATS[etat][1];
+}
+
+function bilanMots() {
+  const segs = etat.courant?.segmentation || [];
+  const n = segs.filter((x) => x.proposer === "mot" || x.proposer === "sens").length;
+  $("mots-bilan").textContent = n ? `${n} à proposer au dictionnaire` : "";
+}
+
+// Fiche de type « mot » : le mot lui-même devient une entrée du dictionnaire
+function majTypeMot() {
+  const m = etat.courant;
+  if (!m) return;
+  const estMot = $("type").value === "mot";
+  $("ligne-mot").hidden = !estMot;
+  $("libelle-fr").textContent = estMot ? "Sens en français" : "Traduction";
+  $("goun").placeholder = estMot ? "Le mot, en gun" : "Ce qui est dit, en gun";
+  if (!estMot) return;
+  const forme = $("goun").value.trim();
+  const candidats = forme ? Dictionnaire.pourForme(forme) : [];
+  const sens = $("fr").value.trim();
+  // déjà connu avec ce sens ? sinon nouveau sens du premier homonyme, ou nouveau mot
+  const connu = candidats.find((e) => Dictionnaire.sensConnu(e, sens) && sens);
+  const lie = connu || candidats[0];
+  const proposer = !forme || !sens ? "vide" : connu ? "connu" : lie ? "sens" : "mot";
+  m.mot = { ...(m.mot || {}), proposer: proposer === "vide" ? "mot" : proposer, lie: lie?.id || "", lie_mot: lie?.mot || "" };
+  if (!m.mot.pos && CATEGORIES.includes(lie?.categorie)) m.mot.pos = lie.categorie;
+  $("categorie").value = m.mot.pos || "";
+  badgeEtat($("mot-etat"), proposer);
+  if (proposer === "sens") $("mot-etat").title += ` (lié à ${lie.id})`;
+}
+
 function decouper() {
   const formes = $("goun").value.split(/[\s,.;:!?«»"“”()…]+/).filter(Boolean);
   const anciens = etat.courant.segmentation || [];
@@ -779,9 +843,10 @@ function decouper() {
     if (ancien) return ancien;
     const trouve = Dictionnaire.pourForme(form);
     return trouve.length === 1
-      ? { form, entry: trouve[0].id, gloss_fr: (trouve[0].sens?.[0]?.fr || "").split(/[;,(]/)[0].trim() }
-      : { form, entry: "", gloss_fr: "" };
+      ? { form, entry: trouve[0].id, gloss_fr: (trouve[0].sens?.[0]?.fr || "").split(/[;,(]/)[0].trim(), pos: trouve[0].categorie || "" }
+      : { form, entry: "", gloss_fr: "", pos: "" };
   });
+  etat.courant.segmentation.forEach(majEtatSegment);
   afficherMots();
   modifie();
 }
@@ -792,15 +857,27 @@ function afficherMots() {
   (etat.courant.segmentation || []).forEach((seg, i) => {
     const tr = document.createElement("tr");
     const candidats = Dictionnaire.pourForme(seg.form);
-    const options = [`<option value="">— aucune —</option>`]
+    const options = [`<option value="">— aucune : nouveau mot —</option>`]
       .concat(candidats.map((e) => `<option value="${echapper(e.id)}">${echapper(e.mot)} · ${echapper(Dictionnaire.sensFr(e).slice(0, 60))}</option>`));
     if (seg.entry && !candidats.some((e) => e.id === seg.entry)) options.push(`<option value="${echapper(seg.entry)}">${echapper(seg.entry)}</option>`);
     tr.innerHTML =
       `<td><input data-champ="form" value="${echapper(seg.form)}"></td>` +
       `<td><select data-champ="entry">${options.join("")}</select></td>` +
       `<td><input data-champ="gloss_fr" value="${echapper(seg.gloss_fr || "")}" placeholder="sens ici"></td>` +
+      `<td><select data-champ="pos">${optionsCategories()}</select></td>` +
+      `<td><span class="etat-mot"></span></td>` +
       `<td><button title="Retirer">${Icones.svg("fermer")}</button></td>`;
-    tr.querySelector("select").value = seg.entry || "";
+    tr.querySelector('[data-champ="entry"]').value = seg.entry || "";
+    const pos = tr.querySelector('[data-champ="pos"]');
+    const badge = tr.querySelector(".etat-mot");
+    const rafraichir = () => {
+      const et = majEtatSegment(seg);
+      pos.value = seg.pos || "";
+      pos.disabled = !(et === "mot" || et === "sens");
+      badgeEtat(badge, et);
+      bilanMots();
+    };
+    rafraichir();
     tr.querySelectorAll("[data-champ]").forEach((el) => {
       el.oninput = el.onchange = () => {
         seg[el.dataset.champ] = el.value;
@@ -809,6 +886,8 @@ function afficherMots() {
           seg.gloss_fr = (e?.sens?.[0]?.fr || "").split(/[;,(]/)[0].trim();
           tr.querySelector('[data-champ="gloss_fr"]').value = seg.gloss_fr;
         }
+        if (el.dataset.champ === "entry") seg.pos = Dictionnaire.parId(el.value)?.categorie || seg.pos || "";
+        rafraichir();
         modifie();
       };
     });
@@ -819,6 +898,7 @@ function afficherMots() {
     };
     tb.append(tr);
   });
+  bilanMots();
 }
 
 function rechercher() {
@@ -1152,6 +1232,14 @@ function brancher() {
   }
   $("titre").addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.blur(); });
   $("decouper").onclick = decouper;
+  $("categorie").innerHTML = optionsCategories();
+  for (const c of ["goun", "fr", "type"]) $(c).addEventListener("input", majTypeMot);
+  $("type").addEventListener("change", () => { majTypeMot(); majNomFichier(); });
+  $("categorie").onchange = () => {
+    if (!etat.courant) return;
+    etat.courant.mot = { ...(etat.courant.mot || {}), pos: $("categorie").value };
+    modifie();
+  };
   $("dupliquer").onclick = () => dupliquer();
   $("supprimer").onclick = () => supprimer();
   $("exporter").onclick = exporter;

@@ -72,6 +72,18 @@ pub fn synchroniser(app: &AppHandle, url: &str) -> Result<String, String> {
     outils::git(&copie, &["log", "-1", "--format=%h · %cd", "--date=format:%d/%m %H:%M"])
 }
 
+/// Noms des fichiers d'un dossier du dépôt gunble (dernier main synchronisé), sans les télécharger :
+/// sert à ne jamais réutiliser l'identifiant d'une entrée qui existe déjà.
+pub fn noms_distants(app: &AppHandle, dossier: &str) -> Vec<String> {
+    let copie = dossier_copie(app);
+    if !copie.join(".git").is_dir() {
+        return Vec::new();
+    }
+    outils::git(&copie, &["ls-tree", "--name-only", "origin/main", &format!("{dossier}/")])
+        .map(|s| s.lines().filter_map(|l| l.rsplit('/').next().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
 /// Copie les fichiers exportés dans une branche partie du dernier `main`, commit et pousse.
 pub fn publier(app: &AppHandle, url: &str, fichiers: &[String], message: &str, auteur: &str) -> Result<(String, Option<String>), String> {
     synchroniser(app, url)?;
