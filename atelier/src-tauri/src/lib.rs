@@ -62,6 +62,15 @@ fn copie_vierge(app: &AppHandle, id: &str) -> Result<(PathBuf, Value), String> {
     fs::create_dir_all(&cible).map_err(|e| e.to_string())?;
     let fichier = meta["fichier"].as_str().unwrap_or("original.webm").to_string();
     fs::copy(dossier.join(&fichier), cible.join(&fichier)).map_err(|e| e.to_string())?;
+    // les prises au micro suivent : les clips de la copie peuvent s'en servir
+    if let Ok(liste) = fs::read_dir(&dossier) {
+        for f in liste.flatten() {
+            let n = f.file_name().to_string_lossy().to_string();
+            if n.starts_with("prise-") {
+                fs::copy(f.path(), cible.join(&n)).map_err(|e| e.to_string())?;
+            }
+        }
+    }
 
     let mut copie = meta.clone();
     if let Some(o) = copie.as_object_mut() {
@@ -203,8 +212,42 @@ fn ouvrir_lien(url: String) -> Result<(), String> {
 
 // ------------------------------------------------------------------ rendu audio
 
-/// Source que l'interface écoute et exporte : l'original débruité et/ou mis à la vitesse voulue
-/// (WAV 48 kHz mono). Gardée en cache dans le dossier de l'extrait.
+/// Une prise enregistrée au micro dans l'Atelier : prise-<date>-<6 caractères>.<webm|ogg|wav>
+fn fichier_prise(dossier: &std::path::Path, nom: &str) -> Result<PathBuf, String> {
+    let ext_ok = [".webm", ".ogg", ".wav"].iter().any(|e| nom.ends_with(e));
+    let car_ok = nom.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+    if !nom.starts_with("prise-") || !ext_ok || !car_ok || nom.contains("..") {
+        return Err("nom de prise invalide".into());
+    }
+    let f = dossier.join(nom);
+    if !f.is_file() {
+        return Err(format!("prise {nom} introuvable"));
+    }
+    Ok(f)
+}
+
+/// Garde une prise enregistrée au micro dans le dossier de l'extrait ; renvoie son nom.
+#[tauri::command]
+fn enregistrer_prise(app: AppHandle, id: String, octets: Vec<u8>, extension: String) -> Result<String, String> {
+    let dossier = stockage::dossier_extrait(&app, &id)?;
+    let ext = match extension.as_str() {
+        "ogg" | "wav" => extension.as_str(),
+        _ => "webm",
+    };
+    let nom = format!("prise-{}.{ext}", stockage::nouvel_id());
+    fs::write(dossier.join(&nom), octets).map_err(|e| e.to_string())?;
+    Ok(nom)
+}
+
+#[tauri::command]
+fn audio_prise(app: AppHandle, id: String, nom: String) -> Result<tauri::ipc::Response, String> {
+    let dossier = stockage::dossier_extrait(&app, &id)?;
+    let f = fichier_prise(&dossier, &nom)?;
+    Ok(tauri::ipc::Response::new(fs::read(f).map_err(|e| e.to_string())?))
+}
+
+/// Source que l'interface écoute et exporte : l'original (ou une prise au micro, `fichier`)
+/// débruité, mis à la vitesse et à la hauteur voulues (WAV 48 kHz mono). Gardée en cache.
 #[tauri::command]
 async fn source_traitee(
     app: AppHandle,
@@ -212,19 +255,28 @@ async fn source_traitee(
     debruitage: f64,
     vitesse: f64,
     hauteur: Option<f64>,
+    fichier: Option<String>,
 ) -> Result<tauri::ipc::Response, String> {
     let r = stockage::lire_reglages(&app);
     let dossier = stockage::dossier_extrait(&app, &id)?;
-    let original = stockage::fichier_original(&dossier, &stockage::lire_meta(&dossier)?);
+    let (entree, prefixe) = match &fichier {
+        Some(nom) => {
+            let f = fichier_prise(&dossier, nom)?;
+            let tige = nom.split('.').next().unwrap_or("prise").to_string();
+            (f, format!("cache-{tige}-"))
+        }
+        None => (stockage::fichier_original(&dossier, &stockage::lire_meta(&dossier)?), "cache-o-".to_string()),
+    };
     let (d, v, h) = rendu::parametres(debruitage, vitesse, hauteur.unwrap_or(0.0));
     let vv = (v * 100.0).round() as u32;
-    let nom = format!("cache-{d}-{vv:03}-{}.wav", (h * 2.0).round() as i32);
-    let garder = [nom.clone(), format!("cache-0-{vv:03}-0.wav")];
-    // on ne garde que la version demandée et sa version sans effets (écoute « Maj+W »)
+    let nom = format!("{prefixe}{d}-{vv:03}-{}.wav", (h * 2.0).round() as i32);
+    let garder = [nom.clone(), format!("{prefixe}0-{vv:03}-0.wav")];
+    // pour cette source, on ne garde que la version demandée et sa version sans effets (Maj+W)
     if let Ok(liste) = fs::read_dir(&dossier) {
         for f in liste.flatten() {
             let n = f.file_name().to_string_lossy().to_string();
-            if n.starts_with("cache-") && !garder.contains(&n) {
+            let ancien_format = n.starts_with("cache-") && n[6..].starts_with(|c: char| c.is_ascii_digit());
+            if (n.starts_with(&prefixe) || ancien_format) && !garder.contains(&n) {
                 let _ = fs::remove_file(f.path());
             }
         }
@@ -232,7 +284,7 @@ async fn source_traitee(
     let cible = dossier.join(&nom);
     if !cible.is_file() {
         let tmp = dossier.join(format!("{nom}.tmp.wav"));
-        rendu::traiter_source(&outils::chemin_ffmpeg(&r.ffmpeg), &original, &tmp, d, v, h)?;
+        rendu::traiter_source(&outils::chemin_ffmpeg(&r.ffmpeg), &entree, &tmp, d, v, h)?;
         fs::rename(&tmp, &cible).map_err(|e| e.to_string())?;
     }
     Ok(tauri::ipc::Response::new(fs::read(&cible).map_err(|e| e.to_string())?))
@@ -455,6 +507,8 @@ pub fn run() {
             apercu_yaml,
             ouvrir_export,
             source_traitee,
+            enregistrer_prise,
+            audio_prise,
             ouvrir_dans_lecteur,
             lire_fond,
             ecrire_fond,

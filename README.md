@@ -49,6 +49,9 @@ débruitage, volume égalisé, export en `.ogg` Opus. Sinon il découpe lui-mêm
      radio, téléphone), interrupteur pour comparer avec / sans.
    - **Nouvelle entrée** (`N`, ou clic droit sur la sélection) : le passage sélectionné devient un
      nouvel extrait à monter, transcrire et exporter à part ; on reste sur l'enregistrement d'origine.
+   - **Enregistrer au micro** (`R` ou le bouton ●) : ta voix est enregistrée à partir du curseur et devient
+     un clip « Prise » de la piste, avec les mêmes effets ; `R`, `Espace` ou ■ pour arrêter. Le micro se
+     choisit dans les Réglages.
    - **Inverser** (`I`) : la sélection ou le clip est lu à l'envers (clic droit → « Remettre à l'endroit »).
    - `?` affiche tous les raccourcis. Annuler / rétablir : `Ctrl+Z` / `Ctrl+Y`.
    - Thème noir pur ou blanc, fond d'écran au choix et cartes en verre dépoli (Réglages).

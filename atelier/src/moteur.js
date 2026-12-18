@@ -5,12 +5,15 @@
 // sur un OfflineAudioContext pour l'export) et lisent le même montage `mix`.
 //
 //   original          l'enregistrement capturé, jamais modifié (touche W)
-//   source            l'original débruité / mis à la vitesse voulue (préparé par ffmpeg)
-//   sourceSansEffets  l'original à la vitesse voulue, sans débruitage (Maj+W)
+//   sources           par source (clé "" = l'enregistrement capturé, "prise-…" = une prise au micro) :
+//                       brut       le son tel qu'enregistré
+//                       traite     débruité / à la vitesse / à la hauteur voulues (préparé par ffmpeg)
+//                       sansEffets à la vitesse voulue seulement (Maj+W)
 //   mix               le montage : clips posés sur la piste, avec leur gain et leurs fondus
 //   graphe            mix → égaliseur (6 filtres) → normalisation × volume général → sortie
 //
 // Un clip : { id, t, de, a, gain_db, fondu_in, fondu_out, inverse }
+//   src      source du clip : absent = l'enregistrement capturé, sinon le nom d'une prise au micro
 //   t        position sur la piste (secondes du résultat)
 //   de, a    morceau de l'enregistrement d'origine (secondes de l'original)
 // À la vitesse v, le clip dure (a − de) / v sur la piste.
@@ -20,9 +23,7 @@ const Moteur = (() => {
   const ANTI_CLIC = 0.004; // micro-fondu automatique à chaque bord de clip (évite les « clics »)
   let ctx = null;
   let original = null;            // { donnees: Float32Array, taux, duree }
-  let source = null;              // idem, version traitée
-  let sourceSansEffets = null;
-  let pics = null;                // pics multi-résolution de la source
+  const sources = new Map();      // clé → { brut, traite, sansEffets, pics }
   let edition = { clips: [], vitesse: 1, gain_db: 0, normaliser: false, egaliseur: null };
   let mix = null, mixSansEffets = null;
   let gainNorm = 1;
@@ -49,22 +50,31 @@ const Moteur = (() => {
   async function chargerOriginal(octets) {
     arreter();
     original = await decoder(octets);
-    source = sourceSansEffets = original;
-    construirePics();
+    sources.clear();
+    sources.set("", { brut: original, traite: original, sansEffets: null, pics: construirePics(original) });
     return original.duree;
   }
 
-  async function definirSource(octets, sansEffets) {
-    source = octets ? await decoder(octets) : original;
-    sourceSansEffets = sansEffets ? await decoder(sansEffets) : null;
-    construirePics();
-    remixer();
+  // Une prise au micro (ou toute autre source du montage)
+  async function ajouterSource(cle, octets) {
+    const brut = await decoder(octets);
+    sources.set(cle, { brut, traite: brut, sansEffets: null, pics: construirePics(brut) });
+    return brut.duree;
+  }
+
+  async function definirSource(octets, sansEffets, cle = "", remixerApres = true) {
+    const s = sources.get(cle);
+    if (!s) return;
+    s.traite = octets ? await decoder(octets) : s.brut;
+    s.sansEffets = sansEffets ? await decoder(sansEffets) : null;
+    s.pics = construirePics(s.traite);
+    if (remixerApres) remixer();
   }
 
   // Pics min/max par blocs de 16, 32, 64… échantillons : la forme d'onde reste nette à tout zoom.
-  function construirePics() {
-    const d = source.donnees;
-    pics = [];
+  function construirePics(son) {
+    const d = son.donnees;
+    const pics = [];
     let taille = 16, prec = null;
     while (true) {
       const n = Math.ceil(d.length / taille);
@@ -91,12 +101,14 @@ const Moteur = (() => {
       if (n <= 64) break;
       taille *= 2;
     }
+    return pics;
   }
 
   // [min, max] de la source entre deux positions (secondes de la source traitée)
-  function crete(t0, t1) {
-    if (!source) return [0, 0];
-    const d = source.donnees, r = source.taux;
+  function crete(t0, t1, cle = "") {
+    const s = sources.get(cle || "");
+    if (!s) return [0, 0];
+    const d = s.traite.donnees, r = s.traite.taux, pics = s.pics;
     let i0 = Math.max(0, Math.floor(t0 * r)), i1 = Math.min(d.length, Math.ceil(t1 * r));
     if (i1 <= i0) i1 = Math.min(d.length, i0 + 1);
     if (i0 >= d.length) return [0, 0];
@@ -116,12 +128,17 @@ const Moteur = (() => {
 
   // ------------------------------------------------------------ montage
 
-  function rendreMix(src, avecGains) {
-    if (!src) return null;
-    const v = edition.vitesse || 1, r = src.taux, d = src.donnees;
+  // choix : "traite" (ce qu'on entend) ou "sansEffets" (Maj+W)
+  function rendreMix(choix, avecGains) {
+    if (!original) return null;
+    const v = edition.vitesse || 1, r = original.taux;
     const fin = edition.clips.reduce((m, c) => Math.max(m, c.t + longueur(c)), 0);
     const sortie = new Float32Array(Math.max(1, Math.ceil(fin * r)));
     for (const c of edition.clips) {
+      const s = sources.get(c.src || "");
+      if (!s) continue;
+      // sans effets : la version « vitesse seule », ou le brut si la vitesse est normale
+      const d = (choix === "sansEffets" ? s.sansEffets || ((edition.vitesse || 1) === 1 ? s.brut : s.traite) : s.traite).donnees;
       const N = Math.round(longueur(c) * r);
       const i0 = Math.round(c.t * r), s0 = Math.round((c.de / v) * r);
       const sFin = Math.round((c.a / v) * r) - 1; // clip inversé : on part de la fin du morceau
@@ -129,21 +146,21 @@ const Moteur = (() => {
       const fi = Math.max(1, Math.round(Math.max(c.fondu_in || 0, ANTI_CLIC) * r));
       const fo = Math.max(1, Math.round(Math.max(c.fondu_out || 0, ANTI_CLIC) * r));
       for (let k = 0; k < N; k++) {
-        const s = c.inverse ? sFin - k : s0 + k, o = i0 + k;
-        if (s < 0 || s >= d.length) continue;
+        const e = c.inverse ? sFin - k : s0 + k, o = i0 + k;
+        if (e < 0 || e >= d.length) continue;
         if (o >= sortie.length) break;
         let w = g;
         if (k < fi) w *= Math.sin((k / fi) * Math.PI / 2);
         if (k > N - fo) w *= Math.sin(((N - k) / fo) * Math.PI / 2);
-        sortie[o] += d[s] * w;
+        sortie[o] += d[e] * w;
       }
     }
     return { donnees: sortie, taux: r, duree: sortie.length / r };
   }
 
   function remixer() {
-    if (!source) return;
-    mix = rendreMix(source, true);
+    if (!original) return;
+    mix = rendreMix("traite", true);
     mixSansEffets = null;
     gainNorm = edition.normaliser ? gainNormalisation(mix) : 1;
     if (lecture && lecture.mode !== "original") relancer();
@@ -263,7 +280,7 @@ const Moteur = (() => {
 
   function versOriginal(t) {
     const v = edition.vitesse || 1;
-    const tries = [...edition.clips].sort((x, y) => x.t - y.t);
+    const tries = edition.clips.filter((c) => !c.src).sort((x, y) => x.t - y.t);
     for (const c of tries) {
       if (t < c.t) return c.de;
       if (t < c.t + longueur(c)) return c.inverse ? c.a - (t - c.t) * v : c.de + (t - c.t) * v;
@@ -274,9 +291,9 @@ const Moteur = (() => {
 
   function depuisOriginal(s) {
     const v = edition.vitesse || 1;
-    const tries = [...edition.clips].sort((x, y) => x.t - y.t);
+    const tries = edition.clips.filter((c) => !c.src).sort((x, y) => x.t - y.t);
     for (const c of tries) if (s >= c.de && s < c.a) return c.t + (c.inverse ? c.a - s : s - c.de) / v;
-    const suivant = [...edition.clips].filter((c) => c.de > s).sort((x, y) => x.de - y.de)[0];
+    const suivant = edition.clips.filter((c) => !c.src && c.de > s).sort((x, y) => x.de - y.de)[0];
     return suivant ? suivant.t : duree();
   }
 
@@ -289,7 +306,7 @@ const Moteur = (() => {
     if (c.state === "suspended") c.resume();
     let m, gain = 1, eq = null;
     if (mode === "original") m = original;
-    else if (mode === "sans-effets") m = (mixSansEffets ||= rendreMix(sourceSansEffets || original, false));
+    else if (mode === "sans-effets") m = (mixSansEffets ||= rendreMix("sansEffets", false));
     else { m = mix; gain = gainSortie(); eq = edition.egaliseur; }
     if (!m) return;
     const { src, sortie, filtres } = graphe(c, tamponDe(c, m), gain, eq);
@@ -438,7 +455,7 @@ const Moteur = (() => {
   }
 
   return {
-    chargerOriginal, definirSource, definirEdition, definirVolume, crete,
+    chargerOriginal, ajouterSource, definirSource, remixer, definirEdition, definirVolume, crete,
     lire, arreter, basculerOriginal, definirEgaliseur, spectre, basculerSansEffets, niveau, rendreWav, versOriginal, depuisOriginal,
     surFin(f) { rappelFin = f; },
     get enLecture() { return !!lecture; },
@@ -446,7 +463,9 @@ const Moteur = (() => {
     get position() { return positionPiste(); },
     get duree() { return duree(); },
     get dureeOriginal() { return original ? original.duree : 0; },
+    dureeSource(cle) { return sources.get(cle || "")?.brut.duree || 0; },
+    get cles() { return [...sources.keys()]; },
     get gainAffiche() { return gainSortie(); },
-    get pret() { return !!source; },
+    get pret() { return !!original; },
   };
 })();

@@ -28,6 +28,7 @@ const Piste = (() => {
   let geste = null, modifEnCours = false;
   let couleurs = {};
   let compteur = 0;
+  let enregistrement = null;      // { t, duree } pendant une prise au micro
   let rappels = { surEdition() {}, surSelection() {}, surCurseur() {}, ecouter() {}, info() {} };
 
   const R = (x) => Math.round(x * 10000) / 10000;
@@ -527,7 +528,7 @@ const Piste = (() => {
         geste.bouge = true;
         const o = geste.origine, c = geste.c;
         let nt = aimanter(t, cibles(new Set([c.id])), sans).t;
-        const marge = o.inverse ? (Moteur.dureeOriginal - o.a) / vitesse : o.de / vitesse;
+        const marge = o.inverse ? (Moteur.dureeSource(o.src) - o.a) / vitesse : o.de / vitesse;
         nt = Math.max(0, borne(nt, o.t - marge, fin(o) - 0.02));
         c.t = R(nt);
         if (o.inverse) c.a = R(o.a - (nt - o.t) * vitesse);
@@ -542,7 +543,7 @@ const Piste = (() => {
           nf = borne(nf, o.t + 0.02, o.t + o.a / vitesse);
           c.de = R(o.a - (nf - o.t) * vitesse);
         } else {
-          nf = borne(nf, o.t + 0.02, o.t + (Moteur.dureeOriginal - o.de) / vitesse);
+          nf = borne(nf, o.t + 0.02, o.t + (Moteur.dureeSource(o.src) - o.de) / vitesse);
           c.a = R(o.de + (nf - o.t) * vitesse);
         }
         break;
@@ -770,7 +771,7 @@ const Piste = (() => {
       g2d.font = `600 11px ${couleurs.police}`;
       const g = c.gain_db ? ` · ${c.gain_db > 0 ? "+" : ""}${c.gain_db.toFixed(1).replace(".", ",")} dB` : "";
       const inv = c.inverse ? " · ⇄ inversé" : "";
-      g2d.fillText(`Clip ${indice + 1} · ${len(c).toFixed(2).replace(".", ",")} s${g}${inv}`, Math.max(x0 + Math.max(18, c.fondu_in * pps + 14), 8), y0 + 14);
+      g2d.fillText(`${c.src ? "🎙 Prise" : "Clip"} ${indice + 1} · ${len(c).toFixed(2).replace(".", ",")} s${g}${inv}`, Math.max(x0 + Math.max(18, c.fondu_in * pps + 14), 8), y0 + 14);
       g2d.globalAlpha = 1;
     }
     // forme d'onde (ce qu'on entend : gain du clip, fondus, volume général)
@@ -783,7 +784,7 @@ const Piste = (() => {
       const t0 = T(px) - c.t, t1 = T(px + 1) - c.t;
       if (t1 <= 0 || t0 >= len(c)) continue;
       const l0 = Math.max(0, t0), l1 = Math.min(len(c), t1);
-      const [mn, mx] = c.inverse ? Moteur.crete(c.a / v - l1, c.a / v - l0) : Moteur.crete(c.de / v + l0, c.de / v + l1);
+      const [mn, mx] = c.inverse ? Moteur.crete(c.a / v - l1, c.a / v - l0, c.src) : Moteur.crete(c.de / v + l0, c.de / v + l1, c.src);
       const w = echelle * enveloppe(c, (t0 + t1) / 2);
       const haut1 = Math.min(hc / 2, mx * w), bas1 = Math.max(-hc / 2, mn * w);
       g2d.fillRect(px, milieu - haut1, 1, Math.max(1, haut1 - bas1));
@@ -904,6 +905,23 @@ const Piste = (() => {
     g2d.beginPath();
     g2d.moveTo(xc - 5, RH - 8); g2d.lineTo(xc + 5, RH - 8); g2d.lineTo(xc, RH - 2); g2d.closePath();
     g2d.fill();
+
+    // prise au micro en cours
+    if (enregistrement) {
+      const xa = X(enregistrement.t), xb = X(enregistrement.t + enregistrement.duree);
+      rectArrondi(xa, haut(), Math.max(3, xb - xa), bas() - haut(), 9);
+      g2d.fillStyle = "rgba(255, 70, 70, .22)";
+      g2d.fill();
+      g2d.strokeStyle = "#ff4d4d";
+      g2d.lineWidth = 1.5;
+      g2d.stroke();
+      g2d.fillStyle = "#ff4d4d";
+      g2d.fillRect(xb - 1, 0, 2, h);
+      if (xb - xa > 60) {
+        g2d.font = `700 11px ${couleurs.police}`;
+        g2d.fillText(`● ${enregistrement.duree.toFixed(1).replace(".", ",")} s`, xa + 10, haut() + 14);
+      }
+    }
 
     // tête de lecture
     const p = Moteur.position;
@@ -1028,6 +1046,17 @@ const Piste = (() => {
     toutSelectionner, deselectionner, marqueur, annuler, retablir, reglerClip,
     zoomer, ajuster, zoomSelection,
     definirGainVue(g) { gainVue = g; dessiner(); },
+    definirEnregistrement(e) { enregistrement = e; if (e) suivre(e.t + e.duree); dessiner(); },
+    // Pose un clip (une prise au micro) : il recouvre ce qui est dessous, et devient le clip choisi
+    ajouterClip(c) {
+      action(() => {
+        const n = { gain_db: 0, fondu_in: 0, fondu_out: 0, ...c, id: nouvelId(), t: R(c.t), de: R(c.de), a: R(c.a) };
+        clips.push(n);
+        choisis = new Set([n.id]);
+        ecraser(choisis);
+        selection = null;
+      });
+    },
     basculerAimant() { aimant = !aimant; infos(); return aimant; },
     get aimant() { return aimant; },
     get boucle() { return boucle; },

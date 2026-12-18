@@ -333,6 +333,12 @@ em { font-style: normal; color: var(--discret); font-weight: 400; font-size: 11.
 .rond.grand:hover { filter: brightness(.92); background: var(--texte); }
 .rond.bascule.allume { background: var(--accent-doux); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 .rond .ico { width: 17px; height: 17px; }
+.point-rec { width: 13px; height: 13px; border-radius: 50%; background: #ff4d4d; display: block; transition: border-radius .15s; }
+.rond.enregistrer.actif { background: #ff4d4d; border-color: transparent; animation: pulse 1.2s ease-in-out infinite; }
+.rond.enregistrer.actif .point-rec { background: #fff; border-radius: 3px; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(255, 77, 77, .25); } }
+.badge-ecoute.rouge { background: #ff4d4d; color: #fff; box-shadow: 0 4px 18px rgba(255, 77, 77, .45); }
+#r-micro { max-width: 260px; }
 .compteur { white-space: nowrap; display: flex; align-items: baseline; gap: 6px; font-variant-numeric: tabular-nums; }
 #t-temps { font: 600 22px var(--police-titre); letter-spacing: -.01em; min-width: 108px; }
 #t-total { color: var(--discret); font-size: 12px; }

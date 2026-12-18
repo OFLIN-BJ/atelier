@@ -111,6 +111,7 @@
             <button id="t-lecture" class="rond grand" title="Lecture / pause (Espace)"><i data-ico="lecture"></i></button>
             <button id="t-stop" class="rond" title="Stop"><i data-ico="stop"></i></button>
             <button id="t-boucle" class="rond bascule" title="Boucle sur la sélection (L)"><i data-ico="boucle"></i></button>
+            <button id="t-enregistrer" class="rond enregistrer" title="Enregistrer ta voix au micro, à partir du curseur (R). R, Espace ou ■ pour arrêter." disabled><span class="point-rec"></span></button>
           </div>
           <div class="compteur">
             <span id="t-temps">0:00.000</span>
@@ -261,6 +262,9 @@
           <button type="button" id="retirer-fond" class="bouton verre petit">Retirer</button>
         </div>
       </div>
+      <div class="ligne-reglage"><span>Micro <em>pour enregistrer ta voix sur la piste (R)</em></span>
+        <select id="r-micro"></select>
+      </div>
       <div class="ligne-reglage"><span>Effets de verre <em>réduits = plus léger pour un petit PC</em></span>
         <div id="choix-verre" class="segment">
           <button type="button" data-valeur="normal">Normaux</button>
@@ -294,6 +298,7 @@
       <p><kbd>W</kbd> maintenu — Original brut capturé</p>
       <p><kbd>Maj</kbd>+<kbd>W</kbd> maintenu — Sans les effets</p>
       <p><kbd>L</kbd> Boucle sur la sélection</p>
+      <p><kbd>R</kbd> Enregistrer au micro au curseur (<kbd>R</kbd> pour arrêter)</p>
       <p><kbd>Origine</kbd> / <kbd>Fin</kbd> Début / fin</p>
       <p><kbd>←</kbd> <kbd>→</kbd> Curseur (<kbd>Maj</kbd> : 1 s)</p>
     </div>

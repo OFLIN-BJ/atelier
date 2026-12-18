@@ -211,6 +211,7 @@ function versionDeux(ed, dureeSource) {
 // ------------------------------------------------------------------ fiche d'un extrait
 
 async function ouvrir(id) {
+  if (enreg.actif) return toast("Arrête d'abord l'enregistrement (R).");
   await enregistrerMaintenant();
   const m = etat.extraits.find((x) => x.id === id);
   if (!m) return;
@@ -240,6 +241,12 @@ async function ouvrir(id) {
     if (jeton !== etat.jeton) return;
     const ancienne = etat.courant.edition || {};
     const ed = versionDeux(ancienne, dureeSource);
+    // les prises au micro utilisées par les clips
+    for (const nom of new Set(ed.clips.map((c) => c.src).filter(Boolean))) {
+      try { await Moteur.ajouterSource(nom, await invoke("audio_prise", { id, nom })); }
+      catch (e) { toast(`Prise ${nom} illisible : ${e}`, true); }
+    }
+    if (jeton !== etat.jeton) return;
     const aConvertir = ancienne.version !== 2 || Math.abs((ancienne.duree_source || 0) - ed.duree_source) > 0.01;
     etat.courant.edition = ed;
     Piste.charger({ clips: ed.clips, marqueurs: ed.marqueurs }, ed.vitesse);
@@ -249,21 +256,28 @@ async function ouvrir(id) {
     if (aConvertir) { $("enregistre").textContent = "…"; enregistrerMaintenant(); }
     Egaliseur.definir(ed.egaliseur);
     if (ed.debruitage > 0 || ed.vitesse !== 1 || ed.hauteur) preparerSource();
+    $("t-enregistrer").disabled = false;
     Piste.definirGainVue(Moteur.gainAffiche);
   } catch (e) {
     toast("Impossible de lire ce son : " + e, true);
   }
 }
 
-// La source écoutée ET exportée : débruitée / à la bonne vitesse par ffmpeg (ou l'original sans ffmpeg).
+// Les sources écoutées ET exportées (l'enregistrement capturé et les prises au micro) :
+// débruitées / à la bonne vitesse / à la bonne hauteur par ffmpeg (ou telles quelles sans ffmpeg).
 function preparerSource() {
   const ed = etat.courant?.edition;
   if (!ed) return;
   const id = etat.courant.id, jeton = etat.jeton;
   const hauteur = ed.hauteur || 0;
   const neutre = !(ed.debruitage > 0) && ed.vitesse === 1 && !hauteur;
+  const cles = Moteur.cles;
   if (neutre || !etat.ffmpeg.present) {
-    etat.preparation = Moteur.definirSource(null, null).then(apresSource);
+    etat.preparation = (async () => {
+      for (const k of cles) await Moteur.definirSource(null, null, k, false);
+      Moteur.remixer();
+      apresSource();
+    })();
     return etat.preparation;
   }
   $("calcul").hidden = false;
@@ -272,12 +286,16 @@ function preparerSource() {
   etat.demande = demande;
   etat.preparation = (async () => {
     try {
-      const traite = await invoke("source_traitee", { id, debruitage: demande.d, vitesse: demande.v, hauteur: demande.h });
-      // Maj+W (sans effets) : seule la vitesse est gardée, pour rester calé sur la piste
-      const sansEffets = (demande.d > 0 || demande.h) && demande.v !== 1
-        ? await invoke("source_traitee", { id, debruitage: 0, vitesse: demande.v, hauteur: 0 }) : null;
-      if (jeton !== etat.jeton || etat.demande !== demande) return;
-      await Moteur.definirSource(traite, sansEffets);
+      for (const k of cles) {
+        const fichier = k || null;
+        const traite = await invoke("source_traitee", { id, debruitage: demande.d, vitesse: demande.v, hauteur: demande.h, fichier });
+        // Maj+W (sans effets) : seule la vitesse est gardée, pour rester calé sur la piste
+        const sansEffets = (demande.d > 0 || demande.h) && demande.v !== 1
+          ? await invoke("source_traitee", { id, debruitage: 0, vitesse: demande.v, hauteur: 0, fichier }) : null;
+        if (jeton !== etat.jeton || etat.demande !== demande) return;
+        await Moteur.definirSource(traite, sansEffets, k, false);
+      }
+      Moteur.remixer();
       apresSource();
     } catch (e) {
       toast("Préparation du son impossible : " + e, true);
@@ -531,6 +549,7 @@ function surSelection({ clip, nb }) {
 // ------------------------------------------------------------------ écoute
 
 function lecturePause() {
+  if (enreg.actif) return arreterEnregistrement();
   if (!Moteur.pret || !etat.courant) return;
   if (Moteur.enLecture) {
     const p = Moteur.arreter();
@@ -547,6 +566,7 @@ function lecturePause() {
 }
 
 function stop() {
+  if (enreg.actif) return arreterEnregistrement();
   relacherW();
   Moteur.arreter();
   majTransport();
@@ -601,7 +621,7 @@ function majTransport() {
 
 // W maintenu : original brut ; Maj+W : sans effets
 function appuyerW(sansEffets) {
-  if (!Moteur.pret || etat.ecouteW) return;
+  if (!Moteur.pret || etat.ecouteW || enreg.actif) return;
   if (sansEffets) {
     etat.wALance = !Moteur.enLecture;
     if (etat.wALance) Moteur.lire(Piste.curseur);
@@ -653,6 +673,100 @@ function dessinerVumetre(niveau) {
     g.roundRect(i * w + 1, 4, w - 2.5, h - 8, 2);
     g.fill();
   }
+}
+
+// ------------------------------------------------------------------ enregistrement au micro
+// R (ou le bouton ●) : enregistre à partir du curseur ; R, Espace ou ■ : arrête.
+// La prise est gardée dans le dossier de l'extrait et devient un clip de la piste.
+
+const enreg = { actif: false };
+
+async function basculerEnregistrement() {
+  if (enreg.actif) return arreterEnregistrement();
+  if (!etat.courant || !Moteur.pret) return;
+  relacherW();
+  if (Moteur.enLecture) stop();
+  let flux;
+  try {
+    const micro = Fenetre.memoire.lire("micro", "");
+    flux = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        deviceId: micro ? { exact: micro } : undefined,
+        channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+      },
+    });
+  } catch (e) {
+    return toast("Micro inaccessible : " + (e.message || e) + ". Vérifie qu'un micro est branché et autorisé (Réglages Windows → Confidentialité → Microphone).", true);
+  }
+  const type = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"].find((t) => MediaRecorder.isTypeSupported(t)) || "";
+  const rec = new MediaRecorder(flux, type ? { mimeType: type, audioBitsPerSecond: 128000 } : undefined);
+  const ctx = new AudioContext();
+  const analyseur = Object.assign(ctx.createAnalyser(), { fftSize: 2048 });
+  ctx.createMediaStreamSource(flux).connect(analyseur);
+  Object.assign(enreg, {
+    actif: true, rec, flux, ctx, analyseur, morceaux: [], type: rec.mimeType || type,
+    id: etat.courant.id, t: Piste.curseur, debut: performance.now(),
+  });
+  rec.ondataavailable = (e) => e.data.size && enreg.morceaux.push(e.data);
+  rec.onstop = finirEnregistrement;
+  rec.start(250);
+  $("t-enregistrer").classList.add("actif");
+  $("badge-ecoute").textContent = "● ENREGISTREMENT";
+  $("badge-ecoute").classList.add("rouge");
+  $("badge-ecoute").hidden = false;
+  const tampon = new Float32Array(2048);
+  const pas = () => {
+    if (!enreg.actif) return;
+    const d = (performance.now() - enreg.debut) / 1000;
+    Piste.definirEnregistrement({ t: enreg.t, duree: d });
+    $("t-temps").textContent = Piste.fmt(enreg.t + d);
+    analyseur.getFloatTimeDomainData(tampon);
+    let m = 0;
+    for (const v of tampon) m = Math.max(m, Math.abs(v));
+    dessinerVumetre(m);
+    requestAnimationFrame(pas);
+  };
+  requestAnimationFrame(pas);
+}
+
+function arreterEnregistrement() {
+  if (!enreg.actif) return;
+  enreg.actif = false;
+  try { enreg.rec.stop(); } catch {}
+  enreg.flux.getTracks().forEach((t) => t.stop());
+  enreg.ctx.close();
+  $("t-enregistrer").classList.remove("actif");
+  $("badge-ecoute").hidden = true;
+  $("badge-ecoute").classList.remove("rouge");
+  dessinerVumetre(0);
+}
+
+async function finirEnregistrement() {
+  const blob = new Blob(enreg.morceaux, { type: enreg.type || "audio/webm" });
+  Piste.definirEnregistrement(null);
+  majTransport();
+  if (blob.size < 2000 || etat.courant?.id !== enreg.id) return toast("Prise trop courte : rien n'a été gardé.");
+  try {
+    const octets = new Uint8Array(await blob.arrayBuffer());
+    const nom = await invoke("enregistrer_prise", { id: enreg.id, octets: Array.from(octets), extension: /ogg/.test(enreg.type) ? "ogg" : "webm" });
+    const duree = await Moteur.ajouterSource(nom, octets.buffer);
+    Piste.ajouterClip({ src: nom, t: enreg.t, de: 0, a: Math.round(duree * 10000) / 10000 });
+    const ed = etat.courant.edition;
+    if (ed.debruitage > 0 || ed.vitesse !== 1 || ed.hauteur) preparerSource();
+    toast(`Prise ajoutée sur la piste (${virgule(duree)} s).`);
+  } catch (e) {
+    toast("Prise non gardée : " + e, true);
+  }
+}
+
+async function remplirMicros() {
+  const sel = $("r-micro");
+  const choix = Fenetre.memoire.lire("micro", "");
+  let micros = [];
+  try { micros = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput" && d.deviceId !== "default"); } catch {}
+  sel.innerHTML = `<option value="">Micro par défaut de Windows</option>` +
+    micros.map((d, i) => `<option value="${echapper(d.deviceId)}">${echapper(d.label || `Micro ${i + 1}`)}</option>`).join("");
+  sel.value = micros.some((d) => d.deviceId === choix) ? choix : "";
 }
 
 // ------------------------------------------------------------------ mots et dictionnaire
@@ -878,6 +992,7 @@ async function ouvrirReglages() {
   $("r-ffmpeg").value = r.ffmpeg || "";
   segTheme.valeur = Fenetre.theme;
   segVerre.valeur = Fenetre.verre;
+  remplirMicros();
   $("reglages").showModal();
 }
 
@@ -920,6 +1035,11 @@ function clavier(e) {
   if (e.key === "?") { e.preventDefault(); $("aide").showModal(); return; }
   if (!etat.courant || !Moteur.pret) return;
 
+  if (enreg.actif) {
+    if (!e.repeat && (k === "r" || k === "escape" || e.code === "Space")) { e.preventDefault(); arreterEnregistrement(); }
+    return;
+  }
+  if (k === "r" && !ctrl) { e.preventDefault(); if (!e.repeat) basculerEnregistrement(); return; }
   if (k === "w" && !ctrl) { e.preventDefault(); if (!e.repeat) appuyerW(e.shiftKey); return; }
   if (e.code === "Space") { e.preventDefault(); if (!e.repeat) lecturePause(); return; }
   if (e.repeat && !["arrowleft", "arrowright", "+", "-", "=", "z", "y"].includes(k)) return;
@@ -1002,6 +1122,8 @@ function brancher() {
   $("t-annuler").onclick = () => Piste.annuler();
   $("t-retablir").onclick = () => Piste.retablir();
   $("t-entree").onclick = nouvelleEntree;
+  $("t-enregistrer").onclick = basculerEnregistrement;
+  $("r-micro").onchange = () => Fenetre.memoire.ecrire("micro", $("r-micro").value);
   $("t-inverser").onclick = () => Piste.inverser() || toast("Sélectionne un passage ou un clip à inverser.");
   $("t-diviser").onclick = () => Piste.diviser() || toast("Place le curseur sur un clip pour le diviser.");
   const w = $("t-original");
