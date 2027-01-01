@@ -6,6 +6,7 @@ mod outils;
 mod rendu;
 mod serveur;
 mod stockage;
+mod veille;
 
 use serde_json::{json, Value};
 use std::fs;
@@ -637,6 +638,12 @@ pub fn run() {
             apercu_yaml,
             ouvrir_export,
             source_traitee,
+            veille::veille_etat,
+            veille::veille_decider,
+            veille::veille_compte,
+            veille::veille_definir_lexique,
+            veille::veille_ytdlp,
+            veille::veille_recuperer,
             enregistrer_prise,
             audio_prise,
             ouvrir_dans_lecteur,

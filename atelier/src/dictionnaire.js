@@ -91,5 +91,18 @@ const Dictionnaire = (() => {
       .some((p) => p === g || ` ${p} `.includes(` ${g} `) || ` ${g} `.includes(` ${p} `)));
   }
 
-  return { charger, chercher, pourForme, sensFr, normaliser, sensConnu, parId: (id) => parIdent.get(id), get taille() { return entrees.length; } };
+  // Formes utiles au score de la veille : sans tons, 3 lettres et plus, hors noms propres
+  function formesVeille() {
+    const f = new Set();
+    for (const e of entrees) {
+      if (e.categorie === "nom_propre") continue;
+      for (const m of [e.mot, ...(e.variantes || [])]) {
+        const n = normaliser(m).replace(/ʋ/g, "v");
+        if (n.length >= 3 && /^[a-z0-9'-]+$/.test(n)) f.add(n);
+      }
+    }
+    return [...f];
+  }
+
+  return { charger, chercher, pourForme, sensFr, normaliser, sensConnu, formesVeille, parId: (id) => parIdent.get(id), get taille() { return entrees.length; } };
 })();

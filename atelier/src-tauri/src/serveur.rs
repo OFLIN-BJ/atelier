@@ -4,7 +4,7 @@
 //! - n'accepte les envois que depuis une extension de navigateur (en-tête Origin),
 //!   pour qu'aucun site web ouvert dans le navigateur ne puisse en déposer.
 
-use crate::stockage;
+use crate::{stockage, veille};
 use base64::Engine;
 use serde_json::{json, Value};
 use std::io::{Cursor, Read};
@@ -77,6 +77,16 @@ fn traiter(app: &AppHandle, req: &mut Request) -> Reponse {
             json!({"app": "atelier", "version": env!("CARGO_PKG_VERSION")}),
             &origine,
         ),
+        (Method::Get, "/veille/lexique") => json_rep(200, veille::lexique(app), &origine),
+        (Method::Post, "/veille/candidats") | (Method::Post, "/veille/explore-fini") | (Method::Get, "/veille/a-explorer") => {
+            if !depuis_extension(&origine) {
+                return json_rep(403, json!({"erreur": "réservé à l'extension"}), &None);
+            }
+            match veille_route(app, req, &chemin) {
+                Ok(v) => json_rep(200, v, &origine),
+                Err(e) => json_rep(400, json!({"erreur": e}), &origine),
+            }
+        }
         (Method::Post, "/extraits") => {
             if !depuis_extension(&origine) {
                 return json_rep(403, json!({"erreur": "envoi réservé à l'extension"}), &None);
@@ -87,6 +97,27 @@ fn traiter(app: &AppHandle, req: &mut Request) -> Reponse {
             }
         }
         _ => json_rep(404, json!({"erreur": "introuvable"}), &origine),
+    }
+}
+
+fn lire_json(req: &mut Request) -> Result<Value, String> {
+    let mut corps = Vec::new();
+    req.as_reader().take(4 * 1024 * 1024).read_to_end(&mut corps).map_err(|e| e.to_string())?;
+    serde_json::from_slice(&corps).map_err(|_| "JSON illisible".to_string())
+}
+
+fn veille_route(app: &AppHandle, req: &mut Request, chemin: &str) -> Result<Value, String> {
+    match chemin {
+        "/veille/candidats" => Ok(json!({"nouveaux": veille::ajouter_candidats(app, &lire_json(req)?)?})),
+        "/veille/explore-fini" => {
+            let v = lire_json(req)?;
+            veille::compte_explore(app, v["plateforme"].as_str().unwrap_or(""), v["compte"].as_str().unwrap_or(""), v["trouvees"].as_u64().unwrap_or(0))?;
+            Ok(json!({"ok": true}))
+        }
+        _ => {
+            let quota = req.url().split("quota=").nth(1).and_then(|q| q.split('&').next()?.parse().ok()).unwrap_or(30u64).min(500);
+            Ok(veille::prochain_compte(app, quota)?.map(|c| json!({"compte": c})).unwrap_or(json!({})))
+        }
     }
 }
 
@@ -125,17 +156,22 @@ fn recevoir(app: &AppHandle, req: &mut Request) -> Result<String, String> {
         return Err("extrait vide ou trop gros".into());
     }
 
-    let maintenant = chrono::Local::now();
     let id = stockage::nouvel_id();
     let dossier = stockage::dossier_extraits(app).join(&id);
     std::fs::create_dir_all(&dossier).map_err(|e| e.to_string())?;
     let fichier = format!("original.{}", extension_pour(&type_mime));
     std::fs::write(dossier.join(&fichier), &audio).map_err(|e| e.to_string())?;
+    let meta = meta_nouvel_extrait(&id, &fichier, &type_mime, &recues);
+    stockage::ecrire_meta(&dossier, &meta)?;
+    let _ = app.emit("extrait-recu", &meta);
+    Ok(id)
+}
 
-    // On ne garde des métadonnées reçues que les champs attendus.
-    let meta = json!({
+/// La fiche d'un nouvel extrait. On ne garde des métadonnées reçues que les champs attendus.
+pub fn meta_nouvel_extrait(id: &str, fichier: &str, type_mime: &str, recues: &Value) -> Value {
+    json!({
         "id": id,
-        "recu_le": maintenant.to_rfc3339(),
+        "recu_le": chrono::Local::now().to_rfc3339(),
         "fichier": fichier,
         "type_mime": type_mime,
         "langue": recues.get("langue").and_then(Value::as_str).unwrap_or("gun"),
@@ -153,8 +189,5 @@ fn recevoir(app: &AppHandle, req: &mut Request) -> Result<String, String> {
         "fr_literal": "",
         "note": "",
         "segmentation": []
-    });
-    stockage::ecrire_meta(&dossier, &meta)?;
-    let _ = app.emit("extrait-recu", &meta);
-    Ok(id)
+    })
 }

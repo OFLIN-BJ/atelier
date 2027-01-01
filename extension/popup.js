@@ -35,8 +35,25 @@ async function afficherRaccourci() {
   $("changer").onclick = () => chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
 }
 
+// ---------------------------------------------------------------- veille
+async function initVeille() {
+  const e = await chrome.runtime.sendMessage({ cible: "fond", type: "veille-etat" });
+  $("veille-actif").checked = !!e.veille_actif;
+  $("exploration-actif").checked = !!e.exploration_actif;
+  $("quota").value = e.quota_profils || 30;
+  const s = e.stats || {};
+  $("veille-stats").textContent =
+    `Aujourd'hui : ${s.videos || 0} vidéo(s) repérée(s), ${s.profils || 0} profil(s) exploré(s).` +
+    (e.lexique ? ` Lexique : ${e.lexique} mots.` : " Lexique pas encore reçu : ouvre l'Atelier.") +
+    (e.exploration ? ` Exploration en cours : @${e.exploration.compte}.` : "");
+  $("veille-actif").onchange = () => chrome.storage.local.set({ veille_actif: $("veille-actif").checked });
+  $("exploration-actif").onchange = () => chrome.storage.local.set({ exploration_actif: $("exploration-actif").checked });
+  $("quota").onchange = () => chrome.storage.local.set({ quota_profils: Math.max(1, Math.min(200, +$("quota").value || 30)) });
+}
+
 async function init() {
   afficherRaccourci();
+  initVeille();
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   $("onglet").textContent = tab?.title || "—";
   $("onglet").title = tab?.url || "";

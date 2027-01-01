@@ -1,5 +1,5 @@
 // background.js — service worker : démarre / arrête la capture, prépare les métadonnées.
-import { tailleFile, viderFile } from "./envoi.js";
+import { tailleFile, viderFile, ATELIER } from "./envoi.js";
 
 const DOC_HORS_ECRAN = "offscreen.html";
 
@@ -117,7 +117,7 @@ chrome.commands.onCommand.addListener(async (commande, tab) => {
 });
 
 chrome.runtime.onMessage.addListener((msg, _exp, repondre) => {
-  if (msg.cible !== "fond") return;
+  if (msg.cible !== "fond" || msg.type?.startsWith("veille")) return;
   (async () => {
     if (msg.type === "basculer") {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -144,3 +144,136 @@ chrome.alarms.onAlarm.addListener(async (a) => {
     await majBadgeFile();
   }
 });
+
+
+// ================================================================== veille linguistique
+// Les vidéos repérées par veille.js sont envoyées à l'Atelier. Si l'exploration est activée,
+// l'extension ouvre de temps en temps le profil d'un compte prometteur dans une petite fenêtre,
+// le fait défiler lentement, puis la referme. Quotas et pauses au hasard : comme une personne.
+
+const jour = () => new Date().toISOString().slice(0, 10);
+
+async function stats(ajout) {
+  const { veille_stats: s0 } = await chrome.storage.local.get("veille_stats");
+  const s = s0 && s0.jour === jour() ? s0 : { jour: jour(), videos: 0, profils: 0 };
+  for (const [k, v] of Object.entries(ajout || {})) s[k] = (s[k] || 0) + v;
+  await chrome.storage.local.set({ veille_stats: s });
+  return s;
+}
+
+async function majLexique() {
+  try {
+    const r = await fetch(`${ATELIER}/veille/lexique`, { signal: AbortSignal.timeout(4000) });
+    if (!r.ok) return;
+    const { mots } = await r.json();
+    if (Array.isArray(mots) && mots.length) await chrome.storage.local.set({ lexique: mots, lexique_le: Date.now() });
+  } catch {}
+}
+
+async function envoyerCandidats(candidats) {
+  try {
+    const r = await fetch(`${ATELIER}/veille/candidats`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ candidats }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (r.ok) {
+      const { nouveaux } = await r.json();
+      if (nouveaux) await stats({ videos: nouveaux });
+    }
+  } catch {} // Atelier fermé : ces vidéos seront revues la prochaine fois qu'on les croise
+}
+
+async function explorationEnCours() {
+  return (await chrome.storage.session.get("exploration")).exploration || null;
+}
+
+async function finirExploration(trouvees = 0) {
+  const ex = await explorationEnCours();
+  if (!ex) return;
+  await chrome.storage.session.remove("exploration");
+  try { await chrome.windows.remove(ex.fenetre); } catch {}
+  try {
+    await fetch(`${ATELIER}/veille/explore-fini`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ plateforme: ex.plateforme, compte: ex.compte, trouvees }),
+    });
+  } catch {}
+  // prochaine exploration dans 3 à 8 minutes
+  await chrome.storage.local.set({ prochaine_exploration: Date.now() + (3 + Math.random() * 5) * 60000 });
+}
+
+async function peutExplorer() {
+  const r = await chrome.storage.local.get(["veille_actif", "exploration_actif", "quota_profils", "prochaine_exploration"]);
+  if (!r.veille_actif || !r.exploration_actif) return null;
+  if (Date.now() < (r.prochaine_exploration || 0)) return null;
+  const s = await stats();
+  const quota = r.quota_profils || 30;
+  if (s.profils >= quota) return null;
+  return quota;
+}
+
+async function explorer() {
+  const ex = await explorationEnCours();
+  if (ex) {
+    if (Date.now() - ex.debut > 120000) await finirExploration(0); // bloquée : on abandonne
+    return;
+  }
+  const quota = await peutExplorer();
+  if (!quota) return;
+  let compte;
+  try {
+    const r = await fetch(`${ATELIER}/veille/a-explorer?quota=${quota}`, { signal: AbortSignal.timeout(4000) });
+    compte = (await r.json()).compte;
+  } catch { return; }
+  if (!compte?.profil) return;
+  // petite fenêtre visible mais sans prendre la main : les sites ne chargent pas les onglets cachés
+  const f = await chrome.windows.create({ url: compte.profil, focused: false, type: "popup", width: 460, height: 820, left: 0, top: 0 });
+  await chrome.storage.session.set({
+    exploration: { fenetre: f.id, onglet: f.tabs[0].id, compte: compte.compte, plateforme: compte.plateforme, debut: Date.now() },
+  });
+  await stats({ profils: 1 });
+}
+
+chrome.tabs.onUpdated.addListener(async (tabId, info) => {
+  if (info.status !== "complete") return;
+  const ex = await explorationEnCours();
+  if (!ex || ex.onglet !== tabId || ex.lance) return;
+  await chrome.storage.session.set({ exploration: { ...ex, lance: true } });
+  try {
+    const rep = await chrome.tabs.sendMessage(tabId, { type: "explorer", defilements: 6 + Math.floor(Math.random() * 6) });
+    await finirExploration(rep?.trouvees || 0);
+  } catch {
+    await finirExploration(0);
+  }
+});
+
+chrome.windows.onRemoved.addListener(async (id) => {
+  const ex = await explorationEnCours();
+  if (ex && ex.fenetre === id) await finirExploration(0);
+});
+
+chrome.runtime.onMessage.addListener((msg, _exp, repondre) => {
+  if (msg.cible !== "fond" || !msg.type?.startsWith("veille")) return;
+  (async () => {
+    if (msg.type === "veille-candidats") await envoyerCandidats(msg.candidats || []);
+    if (msg.type === "veille-etat") {
+      const r = await chrome.storage.local.get(["veille_actif", "exploration_actif", "quota_profils", "lexique"]);
+      repondre({ ...r, lexique: (r.lexique || []).length, stats: await stats(), exploration: await explorationEnCours() });
+      return;
+    }
+    repondre({ ok: true });
+  })();
+  return true;
+});
+
+chrome.alarms.create("veille", { periodInMinutes: 1 });
+chrome.alarms.create("lexique", { periodInMinutes: 360 });
+chrome.alarms.onAlarm.addListener(async (a) => {
+  if (a.name === "veille") await explorer();
+  if (a.name === "lexique") await majLexique();
+});
+chrome.runtime.onStartup.addListener(majLexique);
+chrome.runtime.onInstalled.addListener(majLexique);

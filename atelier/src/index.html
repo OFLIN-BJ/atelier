@@ -50,6 +50,8 @@
   <div class="travail">
     <nav class="rail verre">
       <button id="r-extraits" class="actif" title="Extraits"><i data-ico="liste"></i></button>
+      <button id="r-veille" title="Veille linguistique : vidéos en gun repérées"><i data-ico="radar"></i></button>
+      <button id="r-carte" title="Carte mentale 3D : comptes, vidéos, extraits, mots"><i data-ico="reseau"></i></button>
       <button id="r-dico" title="Dictionnaire (Ctrl+K)"><i data-ico="livre"></i></button>
       <button id="r-raccourcis" title="Raccourcis (?)"><i data-ico="clavier"></i></button>
       <span class="espace"></span>
@@ -78,6 +80,64 @@
         <p>Choisis un extrait à gauche, ou capture un passage depuis le navigateur avec
           <kbd>Alt</kbd>+<kbd>Maj</kbd>+<kbd>G</kbd>.</p>
       </div>
+
+      <section id="vue-veille" class="vue" hidden>
+        <div class="rangee-tete">
+          <div class="carte tete">
+            <span class="etiquette">Veille linguistique</span>
+            <h1 class="titre-vue">Vidéos en gun repérées</h1>
+            <div class="sous-titre"><span id="veille-sous"></span></div>
+          </div>
+          <div class="carte stat">
+            <span class="etiquette">À revoir</span>
+            <strong id="vs-nouveaux" class="chiffre">0</strong>
+            <span id="vs-total" class="discret"></span>
+          </div>
+          <div class="carte stat stat-accent">
+            <span class="etiquette">Comptes suivis</span>
+            <strong id="vs-comptes" class="chiffre">0</strong>
+            <span id="vs-explores" class="discret"></span>
+          </div>
+        </div>
+        <div class="grille veille-corps">
+          <div class="carte liste-veille">
+            <div class="carte-entete">
+              <h3>Vidéos</h3>
+              <div id="filtre-veille" class="segment">
+                <button data-valeur="nouveau" class="actif">À revoir</button>
+                <button data-valeur="accepte">Acceptées</button>
+                <button data-valeur="rejete">Rejetées</button>
+              </div>
+            </div>
+            <ul id="veille-liste"></ul>
+          </div>
+          <div class="carte comptes-veille">
+            <div class="carte-entete"><h3>Comptes</h3><span class="discret">exploration et accord du créateur</span></div>
+            <ul id="veille-comptes"></ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="vue-carte" class="vue" hidden>
+        <div class="carte carte-3d">
+          <div id="graphe"></div>
+          <div class="carte-outils verre">
+            <strong>Carte</strong>
+            <div id="carte-legende" class="legende">
+              <button data-type="compte"><span class="rond-l l-compte"></span>Comptes</button>
+              <button data-type="video"><span class="rond-l l-video"></span>Vidéos</button>
+              <button data-type="extrait"><span class="rond-l l-extrait"></span>Extraits</button>
+              <button data-type="mot"><span class="rond-l l-mot"></span>Mots</button>
+            </div>
+            <input id="carte-recherche" type="search" placeholder="Filtrer…" spellcheck="false">
+            <button id="carte-recentrer" class="bouton petit verre">Recentrer</button>
+            <span id="carte-compte" class="discret petit"></span>
+          </div>
+          <p class="carte-aide discret">Glisser pour tourner · molette pour zoomer · clic droit pour déplacer · clic sur un point pour le détail.
+            Vert : accord / accepté / mot proposé · orange : compte sans accord connu, nouveau sens</p>
+          <div id="carte-info" class="carte-info verre" hidden></div>
+        </div>
+      </section>
 
       <section id="fiche" class="fiche" hidden>
         <!-- en-tête : titre géant + chiffres -->
@@ -136,6 +196,7 @@
             <button id="t-retablir" class="rond" title="Rétablir (Ctrl+Y)"><i data-ico="retablir"></i></button>
             <button id="t-inverser" class="rond" title="Inverser la sélection ou le clip : lire à l'envers (I)"><i data-ico="inverser"></i></button>
             <button id="t-diviser" class="rond" title="Diviser au curseur (D)"><i data-ico="ciseaux"></i></button>
+            <button id="t-silences" class="rond" title="Découper en phrases sur les silences (Maj+D)"><i data-ico="auto"></i></button>
           </div>
         </div>
 
@@ -307,7 +368,7 @@
       <p><kbd>←</kbd> <kbd>→</kbd> Curseur (<kbd>Maj</kbd> : 1 s)</p>
     </div>
     <div><h4>Montage</h4>
-      <p><kbd>D</kbd> Diviser au curseur</p>
+      <p><kbd>D</kbd> Diviser au curseur · <kbd>Maj</kbd>+<kbd>D</kbd> découper sur les silences</p>
       <p><kbd>C</kbd> <kbd>X</kbd> <kbd>V</kbd> Copier, couper, coller</p>
       <p><kbd>Suppr</kbd> Supprimer (laisse un blanc)</p>
       <p><kbd>Maj</kbd>+<kbd>Suppr</kbd> Supprimer et resserrer</p>
@@ -343,6 +404,8 @@
 <script src="moteur.js"></script>
 <script src="egaliseur.js"></script>
 <script src="piste.js"></script>
+<script src="lib/3d-force-graph.min.js"></script>
+<script src="veille-ui.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

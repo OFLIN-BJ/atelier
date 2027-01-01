@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Atelier — capture audio",
+  "name": "Atelier — capture et veille",
   "short_name": "Atelier",
-  "version": "0.2.1",
-  "description": "Capture le son d'un onglet (jamais l'image) et l'envoie à l'Atelier, l'environnement d'édition linguistique de Gunble.",
+  "version": "0.3.0",
+  "description": "Capture le son d'un onglet (jamais l'image) et repère les vidéos en gun sur TikTok, YouTube et Facebook pour l'Atelier de Gunble.",
   "icons": {
     "16": "icones/icone-16.png",
     "48": "icones/icone-48.png",
@@ -21,12 +21,44 @@
     "service_worker": "background.js",
     "type": "module"
   },
-  "permissions": ["tabCapture", "offscreen", "activeTab", "scripting", "storage", "alarms"],
-  "host_permissions": ["http://127.0.0.1:47321/*"],
+  "permissions": [
+    "tabCapture",
+    "offscreen",
+    "activeTab",
+    "scripting",
+    "storage",
+    "alarms",
+    "tabs"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:47321/*",
+    "https://www.tiktok.com/*",
+    "https://www.youtube.com/*",
+    "https://m.youtube.com/*",
+    "https://www.facebook.com/*",
+    "https://web.facebook.com/*"
+  ],
   "commands": {
     "basculer-capture": {
-      "suggested_key": { "default": "Alt+Shift+G" },
+      "suggested_key": {
+        "default": "Alt+Shift+G"
+      },
       "description": "Démarrer / arrêter la capture du son de l'onglet"
     }
-  }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.tiktok.com/*",
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*",
+        "https://www.facebook.com/*",
+        "https://web.facebook.com/*"
+      ],
+      "js": [
+        "veille.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
 }

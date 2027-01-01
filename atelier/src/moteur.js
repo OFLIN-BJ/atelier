@@ -418,6 +418,35 @@ const Moteur = (() => {
     return m;
   }
 
+  // Silences du montage (ce qu'on entend) : instants où couper pour obtenir une phrase par clip.
+  // Seuil adaptatif : bruit de fond (20e centile de l'énergie) + 10 dB, entre −55 et −28 dBFS.
+  function silences({ dureeMin = 0.35, marge = 0.12 } = {}) {
+    if (!mix) return [];
+    const d = mix.donnees, r = mix.taux, pas = Math.round(0.02 * r);
+    const db = [];
+    for (let i = 0; i + pas <= d.length; i += pas) {
+      let s = 0;
+      for (let k = i; k < i + pas; k++) s += d[k] * d[k];
+      db.push(10 * Math.log10(s / pas + 1e-12));
+    }
+    if (db.length < 10) return [];
+    const tries = [...db].sort((a, b) => a - b);
+    const seuil = Math.min(-28, Math.max(-55, tries[Math.floor(tries.length * 0.2)] + 10));
+    const coupes = [];
+    let debut = -1;
+    for (let i = 0; i <= db.length; i++) {
+      const calme = i < db.length && db[i] < seuil;
+      if (calme && debut < 0) debut = i;
+      if (!calme && debut >= 0) {
+        const a = debut * 0.02, b = i * 0.02;
+        // ni au tout début ni à la toute fin : seulement entre deux passages parlés
+        if (b - a >= dureeMin && a > marge && b < mix.duree - marge) coupes.push(Math.round(((a + b) / 2) * 1000) / 1000);
+        debut = -1;
+      }
+    }
+    return coupes;
+  }
+
   // Spectre de ce qu'on entend (pour l'égaliseur)
   let tampSpectre = null;
   function spectre() {
@@ -456,7 +485,7 @@ const Moteur = (() => {
 
   return {
     chargerOriginal, ajouterSource, definirSource, remixer, wav, definirEdition, definirVolume, crete,
-    lire, arreter, basculerOriginal, definirEgaliseur, spectre, basculerSansEffets, niveau, rendreWav, versOriginal, depuisOriginal,
+    lire, arreter, basculerOriginal, definirEgaliseur, spectre, silences, basculerSansEffets, niveau, rendreWav, versOriginal, depuisOriginal,
     surFin(f) { rappelFin = f; },
     get enLecture() { return !!lecture; },
     get mode() { return lecture?.mode || null; },

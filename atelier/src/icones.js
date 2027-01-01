@@ -38,6 +38,9 @@ const Icones = (() => {
     lien: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
     rafraichir: '<path d="M20 11a8 8 0 0 0-14.8-4M4 4v4h4M4 13a8 8 0 0 0 14.8 4M20 20v-4h-4"/>',
     inverser: '<path d="M4 8h13l-3-3M20 16H7l3 3"/>',
+    radar: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12l6-6"/><circle cx="12" cy="12" r="1" fill="currentColor"/>',
+    reseau: '<circle cx="5" cy="6" r="2.2"/><circle cx="19" cy="7" r="2.2"/><circle cx="12" cy="18" r="2.2"/><circle cx="12" cy="10" r="1.6"/><path d="M6.8 7l3.8 2.2M17.2 7.8l-3.6 1.6M12 11.6v4.2"/>',
+    auto: '<path d="M4 12h2M8 7v10M12 9v6M16 5v14M20 12h0"/><path d="M12 3v2M12 19v2" stroke-dasharray="1 2"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     oreille: '<path d="M7 9a5 5 0 0 1 10 0c0 3-3 4-3 7a3 3 0 0 1-6 0"/><path d="M10 9.5a2 2 0 0 1 4 0"/>',
   };

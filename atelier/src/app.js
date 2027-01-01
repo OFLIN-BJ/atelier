@@ -128,6 +128,8 @@ async function chargerDictionnaire() {
   p.textContent = res.n ? `dico · ${res.n} mots` : "dico indisponible";
   p.className = "pastille " + (res.n ? "ok" : "ko");
   p.title = res.source ? `Dictionnaire · source : ${res.source}` : "Ni dépôt local, ni connexion";
+  // la veille de l'extension se sert de ces formes pour reconnaître le gun
+  if (res.n) invoke("veille_definir_lexique", { mots: Dictionnaire.formesVeille() }).catch(() => {});
 }
 
 // ------------------------------------------------------------------ liste des extraits
@@ -229,6 +231,7 @@ async function ouvrir(id) {
   relacherW();
   Moteur.arreter();
   etat.courant = structuredClone(m);
+  if (etat.vue !== "fiche") montrerVue("fiche");
   const jeton = ++etat.jeton;
   $("vide").hidden = true;
   $("fiche").hidden = false;
@@ -981,6 +984,15 @@ async function exporter() {
 
 async function exporterFichier(silencieux) {
   if (etat.exportEnCours) return;
+  // extrait venu de la veille : la voix d'une personne ne part qu'avec son accord
+  if (etat.courant.veille || etat.courant.source?.compte) {
+    const accord = await Veille.accordPour(etat.courant).catch(() => "inconnu");
+    if (etat.courant.veille && accord !== "oui") {
+      if (silencieux) return;
+      if (!confirm(`Le compte @${etat.courant.source?.compte || "?"} n'a pas d'accord noté pour publier sa voix.\n` +
+        `Note l'accord dans la veille (onglet Comptes) quand tu l'as.\n\nExporter quand même ?`)) return;
+    }
+  }
   etat.exportEnCours = true;
   $("exporter").disabled = true;
   try {
@@ -1115,6 +1127,33 @@ function majIconeTheme() {
   $("r-theme").innerHTML = Icones.svg(Fenetre.themeEffectif === "sombre" ? "soleil" : "lune");
 }
 
+// ------------------------------------------------------------------ vues : fiche, veille, carte
+
+function montrerVue(nom) {
+  etat.vue = nom;
+  $("vue-veille").hidden = nom !== "veille";
+  $("vue-carte").hidden = nom !== "carte";
+  const fiche = nom === "fiche";
+  $("fiche").hidden = !fiche || !etat.courant;
+  $("vide").hidden = !fiche || !!etat.courant;
+  $("dock").style.visibility = fiche ? "" : "hidden";
+  $("r-veille").classList.toggle("actif", nom === "veille");
+  $("r-carte").classList.toggle("actif", nom === "carte");
+  if (nom !== "carte") Carte.pause();
+  if (nom === "veille") Veille.afficher().catch((e) => toast(String(e), true));
+  if (nom === "carte") Carte.afficher();
+  if (fiche) Piste.dessiner();
+}
+
+// Découpage automatique : une phrase par clip, coupée au milieu de chaque silence
+function decouperSilences() {
+  if (!Moteur.pret) return;
+  const instants = Moteur.silences();
+  const n = Piste.decouperAux(instants);
+  toast(n ? `${n} coupure${n > 1 ? "s" : ""} : une phrase par clip. Choisis-en une et appuie sur N pour en faire une entrée.`
+    : "Aucun silence net trouvé entre deux phrases.");
+}
+
 // ------------------------------------------------------------------ dock
 
 function changerDock(nom) {
@@ -1133,6 +1172,7 @@ function clavier(e) {
   if (ctrl && k === "t") { e.preventDefault(); Fenetre.basculerTheme(); return; }
   if (dialogueOuvert() || dansUnChamp()) return;
   if (e.key === "?") { e.preventDefault(); $("aide").showModal(); return; }
+  if (etat.vue && etat.vue !== "fiche") return;
   if (!etat.courant || !Moteur.pret) return;
 
   if (enreg.actif) {
@@ -1156,7 +1196,9 @@ function clavier(e) {
       return false;
     }
     switch (k) {
-      case "d": case "s": return Piste.diviser() || toast("Place le curseur sur un clip pour le diviser."), true;
+      case "d": case "s":
+        if (e.shiftKey) return decouperSilences(), true;
+        return Piste.diviser() || toast("Place le curseur sur un clip pour le diviser."), true;
       case "c": return Piste.copier() ? toast("Copié.") : toast("Choisis un clip ou une plage."), true;
       case "x": return Piste.couper() || toast("Choisis un clip ou une plage."), true;
       case "v": return Piste.coller() || toast("Rien à coller."), true;
@@ -1192,7 +1234,7 @@ function allerA(t) {
 function brancher() {
   Icones.remplacer();
   Fenetre.brancher();
-  Fenetre.surTheme(() => { Piste.lireCouleurs(); Egaliseur.lireCouleurs(); majIconeTheme(); dessinerVumetre(0); });
+  Fenetre.surTheme(() => { Piste.lireCouleurs(); Egaliseur.lireCouleurs(); Carte.couleurs(); majIconeTheme(); dessinerVumetre(0); });
   majIconeTheme();
 
   Piste.init($("piste"), $("defilement"), $("defil-pouce"), {
@@ -1205,6 +1247,7 @@ function brancher() {
     ecouter: () => { if (Moteur.enLecture) Moteur.arreter(); lecturePause(); },
     basculerBoucle,
     nouvelleEntree,
+    decouperSilences,
     info: (g, d) => { $("piste-info-g").textContent = g; $("piste-info-d").textContent = d; },
   });
   Moteur.surFin(() => majTransport());
@@ -1298,6 +1341,9 @@ function brancher() {
   };
   if (Fenetre.memoire.lire("liste", "oui") === "non") $("r-extraits").click();
   $("r-dico").onclick = () => $("recherche").focus();
+  $("r-veille").onclick = () => montrerVue(etat.vue === "veille" ? "fiche" : "veille");
+  $("r-carte").onclick = () => montrerVue(etat.vue === "carte" ? "fiche" : "carte");
+  $("t-silences").onclick = decouperSilences;
   $("r-raccourcis").onclick = $("pied-raccourcis").onclick = () => $("aide").showModal();
   $("r-theme").onclick = () => Fenetre.basculerTheme();
   $("r-fond").onclick = () => $("fichier-fond").click();
@@ -1362,6 +1408,10 @@ async function demarrer() {
     toast(`Nouvel extrait reçu${m.source?.compte ? " de @" + m.source.compte : ""}.`);
     if (!etat.courant) ouvrir(m.id);
   });
+  await listen("veille-maj", () => {
+    if (etat.vue === "veille") Veille.afficher().catch(() => {});
+    else Veille.majBadge();
+  });
   await listen("serveur-erreur", (ev) => {
     $("bandeau").textContent = ev.payload;
     $("bandeau").hidden = false;
@@ -1369,6 +1419,8 @@ async function demarrer() {
   await Promise.all([chargerListe(), majPastilles(), chargerDictionnaire()]);
   synchroniser();
   verifierMaj();
+  etat.vue = "fiche";
+  Veille.majBadge();
 }
 
 demarrer();

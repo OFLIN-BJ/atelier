@@ -105,3 +105,24 @@ npm run dev       # logiciel en mode développement
 npm run build     # fabrication locale (le .exe est aussi fabriqué par GitHub Actions)
 cd src-tauri && cargo test --lib
 ```
+
+## Veille linguistique (0.6)
+
+L'extension repère, pendant que tu navigues sur **TikTok, YouTube et Facebook**, les vidéos qui semblent
+parler gun, et les envoie dans la **boîte de veille** de l'Atelier (bouton radar, à gauche). Seules les
+métadonnées partent (adresse, compte, légende) : jamais le son.
+
+- **Score gun** : mots du dictionnaire gunble trouvés dans le titre ou la légende, hashtags (#gungbe,
+  #portonovo…), lettres propres au gun (ɛ ɔ ɖ, tons). Le lexique vient de l'Atelier.
+- **Exploration des comptes** (à activer dans la popup, **avec un compte dédié à la veille**) : un compte
+  dont une vidéo a un bon score, ou dont tu acceptes une vidéo, est exploré : l'extension ouvre son profil
+  dans une petite fenêtre, le fait défiler lentement et relève ses vidéos. Plafond quotidien réglable,
+  pauses de 3 à 8 minutes entre deux profils.
+- **Accepter** une vidéo : avec [yt-dlp](https://github.com/yt-dlp/yt-dlp) installé, l'Atelier récupère
+  son son et en fait un extrait ; sinon, la vidéo s'ouvre et tu captures le passage (Alt+Maj+G).
+- **Accord du créateur** : noté par compte (onglet Comptes). À l'export, un extrait venu de la veille sans
+  accord noté demande confirmation.
+- **Découper en phrases** (`Maj+D`) : coupe le montage au milieu de chaque silence ; chaque clip est une
+  phrase, et `N` en fait une entrée.
+- **Carte mentale 3D** (bouton réseau) : comptes → vidéos → extraits → mots, colorés selon l'accord,
+  l'état et les mots proposés.

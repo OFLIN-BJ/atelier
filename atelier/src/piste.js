@@ -331,6 +331,14 @@ const Piste = (() => {
     return true;
   }
 
+  // Coupe tous les clips aux instants donnés (découpage automatique en phrases)
+  function decouperAux(instants) {
+    if (!instants.length) return 0;
+    let n = 0;
+    action(() => { for (const t of instants) n += couperA(t); });
+    return n;
+  }
+
   function insererSilence(t, d) {
     action(() => { couperA(t); decaler(t, d); });
   }
@@ -707,6 +715,7 @@ const Piste = (() => {
       { titre: `Ici · ${fmt(t, 2)}` },
       { libelle: "Coller ici", raccourci: "V", desactive: !pressePapiers, action: () => coller(t) },
       { libelle: "Poser un marqueur", raccourci: "M", action: () => marqueur(t) },
+      { libelle: "Découper en phrases (sur les silences)", raccourci: "Maj+D", action: () => rappels.decouperSilences() },
       "-",
       { element: faderBlanc.el },
       { libelle: "Insérer ce blanc ici", action: () => insererSilence(t, dureeBlanc) },
@@ -1042,7 +1051,7 @@ const Piste = (() => {
 
   return {
     init, charger, definirVitesse, dessiner, suivre, lireCouleurs, fmt, portionPourEntree,
-    diviser, copier, couper, coller, inverser, supprimer, supprimerResserrer, garderSelection, dupliquer, insererSilence,
+    diviser, copier, couper, coller, inverser, decouperAux, supprimer, supprimerResserrer, garderSelection, dupliquer, insererSilence,
     toutSelectionner, deselectionner, marqueur, annuler, retablir, reglerClip,
     zoomer, ajuster, zoomSelection,
     definirGainVue(g) { gainVue = g; dessiner(); },
