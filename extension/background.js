@@ -117,8 +117,22 @@ chrome.commands.onCommand.addListener(async (commande, tab) => {
   if (commande === "signaler-gun" && tab) await signaler(tab);
 });
 
+// L'onglet que la veille regarde : l'onglet actif s'il est sur TikTok / YouTube / Facebook,
+// sinon l'onglet actif de l'une de ces plateformes dans une autre fenêtre (exploration comprise).
+const SITES_VEILLE = ["https://www.tiktok.com/*", "https://www.youtube.com/*", "https://m.youtube.com/*", "https://www.facebook.com/*", "https://web.facebook.com/*"];
+const SITE_VEILLE = /^https:\/\/(www\.|m\.|web\.)?(tiktok|youtube|facebook)\.com\//;
+async function ongletVeille() {
+  const [actif] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (actif && SITE_VEILLE.test(actif.url || "")) return actif;
+  const autres = await chrome.tabs.query({ active: true, url: SITES_VEILLE });
+  const ex = (await chrome.storage.session.get("exploration")).exploration;
+  return autres.find((t) => t.id !== ex?.onglet) || autres[0] || null;
+}
+
 // « Cette vidéo est en gun » : le script de la page l'envoie à l'Atelier avec un score maximal
 async function signaler(tab) {
+  if (!tab || !SITE_VEILLE.test(tab.url || "")) tab = await ongletVeille();
+  if (!tab) return { ok: false };
   let r = null;
   try { r = await chrome.tabs.sendMessage(tab.id, { type: "signaler" }); } catch {}
   await chrome.action.setBadgeBackgroundColor({ color: r?.ok ? "#15724f" : "#b26b00" });
@@ -241,7 +255,8 @@ async function explorer() {
   } catch { return; }
   if (!compte?.profil) return;
   // petite fenêtre visible mais sans prendre la main : les sites ne chargent pas les onglets cachés
-  const f = await chrome.windows.create({ url: compte.profil, focused: false, type: "popup", width: 460, height: 820, left: 0, top: 0 });
+  // assez large pour que le site garde l'affichage « ordinateur » (grille des vidéos du profil)
+  const f = await chrome.windows.create({ url: compte.profil, focused: false, type: "popup", width: 1100, height: 800, left: 0, top: 0 });
   await chrome.storage.session.set({
     exploration: { fenetre: f.id, onglet: f.tabs[0].id, compte: compte.compte, plateforme: compte.plateforme, debut: Date.now() },
   });
@@ -271,8 +286,15 @@ chrome.runtime.onMessage.addListener((msg, _exp, repondre) => {
   (async () => {
     if (msg.type === "veille-candidats") await envoyerCandidats(msg.candidats || []);
     if (msg.type === "veille-signaler") {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      repondre(await signaler(tab));
+      repondre(await signaler(await ongletVeille()));
+      return;
+    }
+    if (msg.type === "veille-onglet") {
+      const t = await ongletVeille();
+      let ici = null;
+      if (t) { try { ici = await chrome.tabs.sendMessage(t.id, { type: "score-ici" }); } catch {} }
+      const ex = (await chrome.storage.session.get("exploration")).exploration;
+      repondre({ onglet: t ? { id: t.id, titre: t.title, url: t.url, exploration: ex?.onglet === t.id } : null, ici });
       return;
     }
     if (msg.type === "veille-etat") {

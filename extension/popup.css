@@ -28,3 +28,4 @@ kbd { font: 11px monospace; border: 1px solid #8886; border-radius: 3px; padding
 .ici b { font-size: 13px; }
 .bouton-second { width: 100%; padding: 7px; border-radius: 8px; border: 1px solid #15724f; background: #fff; color: #15724f; font-weight: 600; cursor: pointer; }
 .bouton-second:hover { background: #eafff5; }
+.ici .ou { display: block; font-size: 11px; color: #666; margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

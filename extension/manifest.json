@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Atelier — capture et veille",
   "short_name": "Atelier",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Capture le son d'un onglet (jamais l'image) et repère les vidéos en gun sur TikTok, YouTube et Facebook pour l'Atelier de Gunble.",
   "icons": {
     "16": "icones/icone-16.png",

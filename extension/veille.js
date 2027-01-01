@@ -89,6 +89,20 @@
   const CONTENEURS = "article,[role=article],ytd-rich-item-renderer,ytd-video-renderer,ytd-reel-item-renderer," +
     "ytd-compact-video-renderer,ytd-grid-video-renderer,[data-e2e=user-post-item],[data-e2e=recommend-list-item-container],li";
 
+  // Le bloc d'une vignette : on remonte tant que le parent ne contient pas d'autre vidéo,
+  // pour ne jamais prendre la légende d'une autre vidéo (celle de la page, par exemple).
+  const SELECTEUR_VIDEOS = 'a[href*="/video/"],a[href^="/watch?v="],a[href^="/shorts/"],a[href*="youtube.com/watch"],a[href*="/reel/"],a[href*="/videos/"],a[href*="/watch/?v="]';
+  function conteneurDe(a, url) {
+    let el = a;
+    for (let i = 0; i < 7 && el.parentElement && el.parentElement !== document.body; i++) {
+      const p = el.parentElement;
+      const autres = [...p.querySelectorAll(SELECTEUR_VIDEOS)].map((x) => video(x.href)?.url).filter((u) => u && u !== url);
+      if (autres.length || (p.innerText || "").length > 700) break;
+      el = p;
+    }
+    return el;
+  }
+
   function texteDe(el) {
     if (!el) return "";
     const alts = [...el.querySelectorAll("img[alt],[aria-label],[title]")].slice(0, 6)
@@ -151,10 +165,10 @@
       }
     }
     // les vignettes et le fil
-    for (const a of document.querySelectorAll('a[href*="/video/"],a[href^="/watch?v="],a[href^="/shorts/"],a[href*="youtube.com/watch"],a[href*="/reel/"],a[href*="/videos/"],a[href*="/watch/?v="]')) {
+    for (const a of document.querySelectorAll(SELECTEUR_VIDEOS)) {
       const v = video(a.href);
-      if (!v) continue;
-      const conteneur = a.closest(CONTENEURS) || a.parentElement?.parentElement || a;
+      if (!v || v.url === ici?.video?.url) continue;
+      const conteneur = conteneurDe(a, v.url);
       trouves.push({ ...v, ...(v.plateforme === "youtube" ? compteYoutube(conteneur) : {}), texte: texteDe(conteneur) });
     }
     let nouveaux = 0;

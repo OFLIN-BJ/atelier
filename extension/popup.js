@@ -46,15 +46,16 @@ async function initVeille() {
     `Aujourd'hui : ${s.videos || 0} vidéo(s) repérée(s), ${s.profils || 0} profil(s) exploré(s).` +
     (e.lexique ? ` Lexique : ${e.lexique} mots.` : " Lexique pas encore reçu : ouvre l'Atelier.") +
     (e.exploration ? ` Exploration en cours : @${e.exploration.compte}.` : "");
-  // ce que la veille voit de la vidéo ouverte
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  let ici = null;
-  try { ici = await chrome.tabs.sendMessage(tab.id, { type: "score-ici" }); } catch {}
-  $("veille-ici").innerHTML = ici
-    ? `Cette vidéo : score <b>${String(ici.score).replace(".", ",")}</b> (repérée à partir de 1,5)` +
-      (ici.mots?.length ? ` · mots gun : ${ici.mots.slice(0, 8).join(", ")}` : " · aucun mot du dictionnaire") +
-      (ici.video?.compte ? ` · @${ici.video.compte}` : "")
-    : "Ouvre une vidéo TikTok, YouTube ou Facebook pour voir son score (recharge la page si besoin).";
+  // ce que la veille voit : le dernier onglet TikTok / YouTube / Facebook, même dans une autre fenêtre
+  const { onglet, ici } = await chrome.runtime.sendMessage({ cible: "fond", type: "veille-onglet" });
+  const echap = (t) => String(t || "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  const ou = onglet ? `<span class="ou">${onglet.exploration ? "Fenêtre d'exploration" : "Onglet suivi"} : ${echap(onglet.titre).slice(0, 70)}</span>` : "";
+  $("veille-ici").innerHTML = ou + (ici
+    ? `Score <b>${String(ici.score).replace(".", ",")}</b> (repérée à partir de 1,5)` +
+      (ici.mots?.length ? ` · mots gun : ${echap(ici.mots.slice(0, 8).join(", "))}` : " · aucun mot du dictionnaire") +
+      (ici.video?.compte ? ` · @${echap(ici.video.compte)}` : "")
+    : onglet ? "Pas de vidéo lisible dans cet onglet (recharge la page si l'extension vient d'être mise à jour)."
+      : "Ouvre une vidéo TikTok, YouTube ou Facebook pour voir son score.");
   $("signaler").disabled = !ici;
   $("signaler").onclick = async () => {
     const r = await chrome.runtime.sendMessage({ cible: "fond", type: "veille-signaler" });
