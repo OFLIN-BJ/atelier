@@ -114,6 +114,9 @@ métadonnées partent (adresse, compte, légende) : jamais le son.
 
 - **Score gun** : mots du dictionnaire gunble trouvés dans le titre ou la légende, hashtags (#gungbe,
   #portonovo…), lettres propres au gun (ɛ ɔ ɖ, tons). Le lexique vient de l'Atelier.
+- **Commentaires** : sur la vidéo ouverte, les commentaires comptent aussi (on y écrit souvent en gun).
+- **Signaler à la main** : bouton « Cette vidéo est en gun » dans la popup, ou `Alt+Maj+V` : la vidéo part
+  dans la boîte de veille et son compte est exploré. La popup affiche aussi le score de la vidéo ouverte.
 - **Exploration des comptes** (à activer dans la popup, **avec un compte dédié à la veille**) : un compte
   dont une vidéo a un bon score, ou dont tu acceptes une vidéo, est exploré : l'extension ouvre son profil
   dans une petite fenêtre, le fait défiler lentement et relève ses vidéos. Plafond quotidien réglable,

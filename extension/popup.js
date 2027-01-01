@@ -46,6 +46,20 @@ async function initVeille() {
     `Aujourd'hui : ${s.videos || 0} vidéo(s) repérée(s), ${s.profils || 0} profil(s) exploré(s).` +
     (e.lexique ? ` Lexique : ${e.lexique} mots.` : " Lexique pas encore reçu : ouvre l'Atelier.") +
     (e.exploration ? ` Exploration en cours : @${e.exploration.compte}.` : "");
+  // ce que la veille voit de la vidéo ouverte
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  let ici = null;
+  try { ici = await chrome.tabs.sendMessage(tab.id, { type: "score-ici" }); } catch {}
+  $("veille-ici").innerHTML = ici
+    ? `Cette vidéo : score <b>${String(ici.score).replace(".", ",")}</b> (repérée à partir de 1,5)` +
+      (ici.mots?.length ? ` · mots gun : ${ici.mots.slice(0, 8).join(", ")}` : " · aucun mot du dictionnaire") +
+      (ici.video?.compte ? ` · @${ici.video.compte}` : "")
+    : "Ouvre une vidéo TikTok, YouTube ou Facebook pour voir son score (recharge la page si besoin).";
+  $("signaler").disabled = !ici;
+  $("signaler").onclick = async () => {
+    const r = await chrome.runtime.sendMessage({ cible: "fond", type: "veille-signaler" });
+    $("signaler").textContent = r?.ok ? `✓ Signalée${r.compte ? " · @" + r.compte + " sera exploré" : ""}` : "Vidéo introuvable dans la page";
+  };
   $("veille-actif").onchange = () => chrome.storage.local.set({ veille_actif: $("veille-actif").checked });
   $("exploration-actif").onchange = () => chrome.storage.local.set({ exploration_actif: $("exploration-actif").checked });
   $("quota").onchange = () => chrome.storage.local.set({ quota_profils: Math.max(1, Math.min(200, +$("quota").value || 30)) });

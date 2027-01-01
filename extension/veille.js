@@ -45,10 +45,12 @@
     }
     let score = mots.size;
     const tags = [...n.matchAll(/#([a-z0-9_-]+)/g)].map((x) => x[1]);
+    // hashtags composés aussi : #gungbetiktok, #benintiktok… (les termes très courts doivent être exacts)
+    const contient = (t, liste) => liste.some((m) => { const k = norm(m); return t === k || (k.length >= 5 && t.includes(k)); });
     for (const t of tags) {
-      if (FORTS.includes(t)) score += 3;
-      else if (MOYENS.includes(norm(t))) score += 1.5;
-      else if (FAIBLES.includes(norm(t))) score += 0.5;
+      if (contient(t, FORTS)) score += 3;
+      else if (contient(t, MOYENS)) score += 1.5;
+      else if (contient(t, FAIBLES)) score += 0.5;
     }
     // lettres et tons propres au gun (ɛ ɔ ɖ, points dessous, tons sur les voyelles)
     const speciales = (brut.match(/[ɛɔɖƐƆƉẹọṣ]|[aeiouɛɔ][\u0300\u0301\u030C\u0302]/gi) || []).length;
@@ -100,17 +102,53 @@
     return m ? { compte: m[1], profil: `https://www.youtube.com/@${m[1]}/videos` } : {};
   }
 
+  // Les commentaires de la vidéo ouverte : on y écrit souvent en gun, même quand la légende est en français
+  function commentaires() {
+    return [...document.querySelectorAll('[data-e2e="comment-level-1"],[data-e2e="comment-level-2"],ytd-comment-thread-renderer #content-text,[role=article] [dir=auto]')]
+      .slice(0, 40).map((x) => x.innerText || "").join(" ").replace(/\s+/g, " ").slice(0, 3000);
+  }
+
+  // La vidéo regardée en ce moment : celle de l'adresse, ou, dans le fil TikTok, celle qui est à l'écran
+  function videoCourante() {
+    const ici = video(location.href);
+    const desc = document.querySelector('meta[name="description"]')?.content || "";
+    if (ici) {
+      const zone = document.querySelector('[data-e2e="browse-video-desc"],[data-e2e="video-desc"],#description,ytd-watch-metadata,[role=main]');
+      return { ...ici, ...(ici.plateforme === "youtube" ? compteYoutube(document.querySelector("ytd-watch-metadata,#owner")) : {}),
+        titre: document.title, texte: `${desc} ${texteDe(zone)}`.slice(0, 1200) };
+    }
+    const vids = [...document.querySelectorAll("video")].filter((v) => {
+      const r = v.getBoundingClientRect();
+      return r.height > 100 && r.top < innerHeight * 0.6 && r.bottom > innerHeight * 0.4;
+    });
+    const conteneur = vids[0]?.closest(CONTENEURS + ",[data-e2e=recommend-list-item-container],section");
+    if (!conteneur) return null;
+    const lien = [...conteneur.querySelectorAll("a[href]")].map((a) => video(a.href)).find(Boolean);
+    if (lien) return { ...lien, texte: texteDe(conteneur) };
+    const auteur = conteneur.querySelector('a[href^="/@"]')?.getAttribute("href")?.match(/^\/@([^/?]+)/)?.[1];
+    if (auteur && plateforme() === "tiktok") {
+      return { url: `https://www.tiktok.com/@${auteur}`, plateforme: "tiktok", compte: auteur, profil: `https://www.tiktok.com/@${auteur}`, texte: texteDe(conteneur) };
+    }
+    return null;
+  }
+
+  function scoreCourant() {
+    const v = videoCourante();
+    if (!v) return null;
+    return { video: v, ...scorer(`${v.titre || ""} ${v.texte || ""} ${commentaires()}`) };
+  }
+
   // ---------------------------------------------------------------- relevé de la page
   function releverPage() {
     const trouves = [];
-    // la vidéo de la page elle-même
-    const ici = video(location.href);
-    if (ici) {
-      const desc = document.querySelector('meta[name="description"]')?.content || "";
-      const zone = document.querySelector('[data-e2e="browse-video-desc"],[data-e2e="video-desc"],#description,ytd-watch-metadata,[role=main]');
-      const texte = `${document.title} ${desc} ${texteDe(zone)}`.slice(0, 1200);
-      trouves.push({ ...ici, ...(ici.plateforme === "youtube" ? compteYoutube(document.querySelector("ytd-watch-metadata,#owner")) : {}),
-        titre: document.title, texte });
+    // la vidéo regardée (avec ses commentaires) : seuil un peu plus bas
+    const ici = scoreCourant();
+    if (ici && ici.score >= SEUIL - 0.5) {
+      const cle = "ici|" + ici.video.url + "|" + ici.score;
+      if (!vus.has(cle)) {
+        vus.add(cle);
+        lot.push({ ...ici.video, score: ici.score, mots: ici.mots, texte: (ici.video.texte || "").slice(0, 600) });
+      }
     }
     // les vignettes et le fil
     for (const a of document.querySelectorAll('a[href*="/video/"],a[href^="/watch?v="],a[href^="/shorts/"],a[href*="youtube.com/watch"],a[href*="/reel/"],a[href*="/videos/"],a[href*="/watch/?v="]')) {
@@ -154,9 +192,25 @@
   }
 
   chrome.runtime.onMessage.addListener((msg, _e, repondre) => {
-    if (msg?.type !== "explorer") return;
-    explorer(msg.defilements || 8).then((trouvees) => repondre({ trouvees }));
-    return true;
+    if (msg?.type === "explorer") {
+      explorer(msg.defilements || 8).then((trouvees) => repondre({ trouvees }));
+      return true;
+    }
+    // la popup demande ce que la veille voit de la vidéo ouverte
+    if (msg?.type === "score-ici") {
+      repondre(scoreCourant());
+      return;
+    }
+    // « Cette vidéo est en gun » (popup ou Alt+Maj+V) : envoyée tout de suite, son compte sera exploré
+    if (msg?.type === "signaler") {
+      const ici = scoreCourant();
+      if (!ici) { repondre({ ok: false }); return; }
+      const c = { ...ici.video, score: Math.max(10, ici.score), mots: ici.mots, manuel: true,
+        texte: ("[signalé à la main] " + (ici.video.texte || "")).slice(0, 600) };
+      chrome.runtime.sendMessage({ cible: "fond", type: "veille-candidats", candidats: [c] }).catch(() => {});
+      repondre({ ok: true, compte: c.compte, url: c.url });
+      return;
+    }
   });
 
   // ---------------------------------------------------------------- marche / arrêt

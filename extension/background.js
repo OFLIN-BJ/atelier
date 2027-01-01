@@ -114,7 +114,18 @@ async function majBadgeFile() {
 
 chrome.commands.onCommand.addListener(async (commande, tab) => {
   if (commande === "basculer-capture" && tab) await basculer(tab);
+  if (commande === "signaler-gun" && tab) await signaler(tab);
 });
+
+// « Cette vidéo est en gun » : le script de la page l'envoie à l'Atelier avec un score maximal
+async function signaler(tab) {
+  let r = null;
+  try { r = await chrome.tabs.sendMessage(tab.id, { type: "signaler" }); } catch {}
+  await chrome.action.setBadgeBackgroundColor({ color: r?.ok ? "#15724f" : "#b26b00" });
+  await chrome.action.setBadgeText({ text: r?.ok ? "✓" : "?" });
+  setTimeout(() => chrome.action.setBadgeText({ text: "" }), 2500);
+  return r;
+}
 
 chrome.runtime.onMessage.addListener((msg, _exp, repondre) => {
   if (msg.cible !== "fond" || msg.type?.startsWith("veille")) return;
@@ -259,6 +270,11 @@ chrome.runtime.onMessage.addListener((msg, _exp, repondre) => {
   if (msg.cible !== "fond" || !msg.type?.startsWith("veille")) return;
   (async () => {
     if (msg.type === "veille-candidats") await envoyerCandidats(msg.candidats || []);
+    if (msg.type === "veille-signaler") {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      repondre(await signaler(tab));
+      return;
+    }
     if (msg.type === "veille-etat") {
       const r = await chrome.storage.local.get(["veille_actif", "exploration_actif", "quota_profils", "lexique"]);
       repondre({ ...r, lexique: (r.lexique || []).length, stats: await stats(), exploration: await explorationEnCours() });
